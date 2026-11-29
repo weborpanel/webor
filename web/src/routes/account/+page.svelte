@@ -106,7 +106,7 @@
 			timezone = r.data.timezone || '';
 			timezoneHost = r.data.timezone_host || timezoneHost;
 			timezoneDraft = r.data.timezone_config || r.data.timezone || '';
-			toasts.success(`Schedules use ${timezone}`);
+			toasts.success(`Panel times use ${timezone}`);
 		} catch (err) {
 			toasts.error(errorMessage(err));
 		} finally {
@@ -332,8 +332,8 @@
 	</Card>
 
 	<Card
-		title="Schedule timezone"
-		description="Cron, backup schedules, and log timestamps in the panel use this zone (not the browser or OS clock). Empty falls back to the server OS timezone."
+		title="Panel timezone"
+		description="Logs and schedules in the panel use this zone. Does not change the server OS clock — leave the VPS on UTC and set this to your zone. Empty follows the Host OS timezone."
 	>
 		{#if loading}
 			<Skeleton lines={2} />

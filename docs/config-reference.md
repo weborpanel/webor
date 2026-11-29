@@ -7,7 +7,7 @@ version: 1
 panel:
   domain: ""          # e.g. panel.example.com — Caddy reverse-proxies to the panel listen port
   port: 0             # usually set from the panel -listen port when domain is enabled
-  timezone: ""        # IANA zone for cron/backup OnCalendar (e.g. Asia/Kolkata); empty = host OS local
+  timezone: ""        # IANA zone for panel log display + cron/backup OnCalendar (e.g. Asia/Kolkata); empty = host OS local
 sites:
   - name: example.com
     aliases: [www.example.com]   # same docroot

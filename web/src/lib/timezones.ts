@@ -1,4 +1,4 @@
-/** IANA zones for the Account schedule-timezone picker. */
+/** IANA zones for the Account panel-timezone picker. */
 
 const EXTRA = [
 	'UTC',
@@ -41,16 +41,10 @@ export function listTimeZones(): string[] {
 	return cached;
 }
 
-export function filterTimeZones(query: string, limit = 80): string[] {
+/** Empty query returns the full list; otherwise all case-insensitive substring matches. */
+export function filterTimeZones(query: string): string[] {
 	const all = listTimeZones();
 	const q = query.trim().toLowerCase().replace(/\s+/g, '_');
-	if (!q) return all.slice(0, limit);
-	const out: string[] = [];
-	for (const z of all) {
-		if (z.toLowerCase().includes(q)) {
-			out.push(z);
-			if (out.length >= limit) break;
-		}
-	}
-	return out;
+	if (!q) return all;
+	return all.filter((z) => z.toLowerCase().includes(q));
 }

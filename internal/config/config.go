@@ -33,7 +33,7 @@ type Config struct {
 type Panel struct {
 	Domain string `yaml:"domain"`
 	Port   int    `yaml:"port"` // 0 = random high port until a domain is set
-	// Timezone is an IANA name (e.g. Asia/Kolkata) for cron/backup OnCalendar.
+	// Timezone is an IANA name (e.g. Asia/Kolkata) for panel log display and cron/backup OnCalendar.
 	// Empty = use the host timezone from /etc/localtime at unit render time.
 	Timezone string `yaml:"timezone,omitempty"`
 }

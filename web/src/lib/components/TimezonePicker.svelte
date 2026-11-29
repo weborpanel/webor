@@ -23,7 +23,7 @@
 	let inputEl: HTMLInputElement | undefined = $state();
 
 	let options = $derived.by(() => {
-		const zones = filterTimeZones(query, 100);
+		const zones = filterTimeZones(query);
 		return [{ value: '', label: hostLabel }, ...zones.map((z) => ({ value: z, label: z }))];
 	});
 

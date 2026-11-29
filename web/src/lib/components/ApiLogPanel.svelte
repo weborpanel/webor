@@ -97,7 +97,7 @@
 			<code class="unit">{unitName}</code>
 		{/if}
 		{#if timezone}
-			<span class="tz-badge" title="Panel schedule timezone">Times · {timezone}</span>
+			<span class="tz-badge" title="Panel timezone (Account)">Times · {timezone}</span>
 		{/if}
 		<label class="toggle">
 			<input type="checkbox" bind:checked={follow} onchange={() => follow && load()} />

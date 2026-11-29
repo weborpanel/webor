@@ -281,7 +281,7 @@
 				Wrap
 			</label>
 			{#if timezone}
-				<span class="tz-badge" title="Panel schedule timezone (Account)">Times · {timezone}</span>
+				<span class="tz-badge" title="Panel timezone (Account)">Times · {timezone}</span>
 			{/if}
 			<button type="button" class="wbr-btn wbr-btn-ghost sm" disabled={loading || listing} onclick={refresh}>
 				<Icon name="refresh" size={14} />
