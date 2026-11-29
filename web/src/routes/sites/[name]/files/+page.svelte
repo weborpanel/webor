@@ -173,7 +173,7 @@
 		if (nextPath) q.set('path', nextPath);
 		const qs = q.toString();
 		const href = `${page.url.pathname}${qs ? `?${qs}` : ''}`;
-		void goto(href, { replaceState: replace, keepFocus: true, noScroll: true });
+		void goto(href, { replace, reset: false });
 	}
 
 	function rawUrl(path: string, inline = false) {
