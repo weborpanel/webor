@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { filterTimeZones } from '#lib/timezones.ts';
+	import { filterTimeZones, utcOffsetLabel } from '#lib/timezones.ts';
 
 	type Props = {
 		value?: string;
@@ -24,20 +24,29 @@
 
 	let options = $derived.by(() => {
 		const zones = filterTimeZones(query);
-		return [{ value: '', label: hostLabel }, ...zones.map((z) => ({ value: z, label: z }))];
+		return [
+			{ value: '', label: hostLabel, offset: '' },
+			...zones.map((z) => ({ value: z, label: z, offset: utcOffsetLabel(z) }))
+		];
 	});
 
+	let selectedOffset = $derived(value.trim() ? utcOffsetLabel(value.trim()) : '');
 	let display = $derived(value.trim() ? value.trim() : hostLabel);
 
 	function openList() {
 		if (disabled) return;
+		// Empty query so the full IANA list shows; pre-filling the selected
+		// zone used to filter down to Host OS + that one match (~2 rows).
+		query = '';
 		open = true;
-		query = value.trim();
 		active = Math.max(
 			0,
 			options.findIndex((o) => o.value === value.trim())
 		);
-		queueMicrotask(() => inputEl?.select());
+		queueMicrotask(() => {
+			inputEl?.focus();
+			document.getElementById(`${id}-opt-${active}`)?.scrollIntoView({ block: 'nearest' });
+		});
 	}
 
 	function closeList() {
@@ -124,7 +133,9 @@
 			onclick={openList}
 			onkeydown={onKeydown}
 		>
-			<span class="value" class:empty={!value.trim()}>{display}</span>
+			<span class="value" class:empty={!value.trim()}>
+				{display}{#if selectedOffset}<span class="offset-inline"> {selectedOffset}</span>{/if}
+			</span>
 			<span class="chev" aria-hidden="true">▾</span>
 		</button>
 	{/if}
@@ -143,7 +154,10 @@
 						pick(opt.value);
 					}}
 				>
-					{opt.label}
+					<span class="zone">{opt.label}</span>
+					{#if opt.offset}
+						<span class="offset">{opt.offset}</span>
+					{/if}
 				</li>
 			{:else}
 				<li class="none" role="presentation">No matches</li>
@@ -227,6 +241,10 @@
 	}
 
 	.list li {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.75rem;
 		border-radius: 6px;
 		padding: 0.45rem 0.6rem;
 		font-family: var(--mono);
@@ -244,9 +262,29 @@
 		border-radius: 6px 6px 0 0;
 	}
 
+	.zone {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.offset,
+	.offset-inline {
+		flex-shrink: 0;
+		font-variant-numeric: tabular-nums;
+		color: var(--muted);
+		font-weight: 600;
+	}
+
 	.list li.active,
 	.list li:hover {
 		background: var(--accent-soft);
+		color: var(--accent);
+	}
+
+	.list li.active .offset,
+	.list li:hover .offset {
 		color: var(--accent);
 	}
 
@@ -255,5 +293,6 @@
 		cursor: default;
 		font-family: var(--font);
 		text-align: center;
+		justify-content: center;
 	}
 </style>
