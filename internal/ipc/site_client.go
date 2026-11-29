@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 )
@@ -39,11 +40,18 @@ func (c *SiteClient) CreateSiteUser(domain string) error {
 }
 
 // WritePublicFile writes under public/ via the helper.
+// Content is base64-encoded so binary uploads (zips, images) survive JSON IPC.
 func (c *SiteClient) WritePublicFile(domain, relPath string, data []byte) error {
+	return c.WriteTreeFile(domain, "", relPath, data)
+}
+
+// WriteTreeFile writes under an allowlisted site tree via the helper.
+func (c *SiteClient) WriteTreeFile(domain, tree, relPath string, data []byte) error {
 	return c.call(OpWritePublicFile, WritePublicFileArgs{
-		Domain:  domain,
-		Path:    relPath,
-		Content: string(data),
+		Domain:        domain,
+		Tree:          tree,
+		Path:          relPath,
+		ContentBase64: base64.StdEncoding.EncodeToString(data),
 	})
 }
 

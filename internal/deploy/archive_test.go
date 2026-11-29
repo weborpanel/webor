@@ -99,6 +99,90 @@ func TestExtractArchiveDetect(t *testing.T) {
 	}
 }
 
+func TestExtractTarRelativeSymlink(t *testing.T) {
+	dir := t.TempDir()
+	tp := filepath.Join(dir, "site.tar")
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	body := []byte("real")
+	_ = w.WriteHeader(&tar.Header{Name: "pkg/real.txt", Mode: 0o644, Size: int64(len(body))})
+	_, _ = w.Write(body)
+	_ = w.WriteHeader(&tar.Header{
+		Name:     "pkg/link.txt",
+		Mode:     0o777,
+		Typeflag: tar.TypeSymlink,
+		Linkname: "real.txt",
+	})
+	_ = w.Close()
+	_ = os.WriteFile(tp, buf.Bytes(), 0o644)
+
+	dest := filepath.Join(dir, "out")
+	if err := deploy.ExtractTar(tp, dest, deploy.ExtractOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "pkg", "link.txt"))
+	if err != nil || string(got) != "real" {
+		t.Fatalf("via symlink: body=%q err=%v", got, err)
+	}
+}
+
+func TestExtractTarRejectsAbsoluteSymlink(t *testing.T) {
+	dir := t.TempDir()
+	tp := filepath.Join(dir, "evil.tar")
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	_ = w.WriteHeader(&tar.Header{
+		Name:     "link",
+		Mode:     0o777,
+		Typeflag: tar.TypeSymlink,
+		Linkname: "/etc/passwd",
+	})
+	_ = w.Close()
+	_ = os.WriteFile(tp, buf.Bytes(), 0o644)
+	if err := deploy.ExtractTar(tp, filepath.Join(dir, "out"), deploy.ExtractOptions{}); err == nil {
+		t.Fatal("expected absolute symlink rejection")
+	}
+}
+
+func TestExtractTarRejectsEscapingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	tp := filepath.Join(dir, "evil.tar")
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	_ = w.WriteHeader(&tar.Header{
+		Name:     "sub/link",
+		Mode:     0o777,
+		Typeflag: tar.TypeSymlink,
+		Linkname: "../../outside",
+	})
+	_ = w.Close()
+	_ = os.WriteFile(tp, buf.Bytes(), 0o644)
+	if err := deploy.ExtractTar(tp, filepath.Join(dir, "out"), deploy.ExtractOptions{}); err == nil {
+		t.Fatal("expected escaping symlink rejection")
+	}
+}
+
+func TestExtractTarRejectsHardlink(t *testing.T) {
+	dir := t.TempDir()
+	tp := filepath.Join(dir, "evil.tar")
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	body := []byte("x")
+	_ = w.WriteHeader(&tar.Header{Name: "a.txt", Mode: 0o644, Size: int64(len(body))})
+	_, _ = w.Write(body)
+	_ = w.WriteHeader(&tar.Header{
+		Name:     "b.txt",
+		Mode:     0o644,
+		Typeflag: tar.TypeLink,
+		Linkname: "a.txt",
+	})
+	_ = w.Close()
+	_ = os.WriteFile(tp, buf.Bytes(), 0o644)
+	if err := deploy.ExtractTar(tp, filepath.Join(dir, "out"), deploy.ExtractOptions{}); err == nil {
+		t.Fatal("expected hardlink rejection")
+	}
+}
+
 func TestExtractZipOptsNoFlatten(t *testing.T) {
 	dir := t.TempDir()
 	zp := filepath.Join(dir, "site.zip")

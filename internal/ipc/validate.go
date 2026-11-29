@@ -10,6 +10,7 @@ import (
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/logging"
 	"github.com/weborpanel/webor/internal/panelenv"
+	"github.com/weborpanel/webor/internal/sites"
 )
 
 const (
@@ -151,35 +152,56 @@ func validateMemoryMax(v string) error {
 	return config.ValidateSizeString(v)
 }
 
+func normalizeIPCTree(tree string) (string, error) {
+	return sites.NormalizeTree(tree)
+}
+
+func denyIPCLogsWrite(tree string) error {
+	t, err := normalizeIPCTree(tree)
+	if err != nil {
+		return err
+	}
+	if !sites.TreeAllowsWrite(t) {
+		return fmt.Errorf("tree %q is read-only (delete allowed)", t)
+	}
+	return nil
+}
+
 // ValidateWritePublicFileArgs validates WritePublicFile arguments.
 func ValidateWritePublicFileArgs(a WritePublicFileArgs) error {
 	if err := ValidateDomain(a.Domain); err != nil {
 		return err
 	}
-	p := strings.TrimSpace(a.Path)
-	if p == "" {
-		return fmt.Errorf("path is required")
-	}
-	if strings.Contains(p, "..") || strings.HasPrefix(p, "/") || strings.Contains(p, `\`) {
-		return fmt.Errorf("invalid path")
-	}
-	full := filepath.Join(sitesRoot, strings.ToLower(a.Domain), "public", p)
-	if err := ValidateSitePath(a.Domain, full); err != nil {
+	if err := denyIPCLogsWrite(a.Tree); err != nil {
 		return err
 	}
-	if len(a.Content) > 32*1024*1024 {
+	if err := validateTreeRelPath(a.Domain, a.Tree, a.Path, false); err != nil {
+		return err
+	}
+	// Base64 expands ~4/3; bound encoded length so decoded stays ≤ 32 MiB.
+	if strings.TrimSpace(a.ContentBase64) != "" {
+		if len(a.ContentBase64) > 32*1024*1024*4/3+64 {
+			return fmt.Errorf("content exceeds 32 MiB")
+		}
+	} else if len(a.Content) > 32*1024*1024 {
 		return fmt.Errorf("content exceeds 32 MiB")
 	}
 	return nil
 }
 
-func validatePublicRelPath(domain, rel string, allowEmpty bool) error {
+func validateTreeRelPath(domain, tree, rel string, allowEmpty bool) error {
 	if err := ValidateDomain(domain); err != nil {
+		return err
+	}
+	t, err := normalizeIPCTree(tree)
+	if err != nil {
 		return err
 	}
 	p := strings.TrimSpace(rel)
 	p = strings.ReplaceAll(p, `\`, "/")
-	p = strings.TrimPrefix(p, "/")
+	if p != "" && (p[0] == '/' || strings.Contains(p, ":")) {
+		return fmt.Errorf("invalid path")
+	}
 	if p == "" || p == "." {
 		if allowEmpty {
 			return nil
@@ -189,26 +211,51 @@ func validatePublicRelPath(domain, rel string, allowEmpty bool) error {
 	if strings.Contains(p, "..") {
 		return fmt.Errorf("invalid path")
 	}
-	full := filepath.Join(sitesRoot, strings.ToLower(domain), "public", p)
+	full := filepath.Join(sitesRoot, strings.ToLower(domain), t, p)
 	return ValidateSitePath(domain, full)
+}
+
+// validatePublicRelPath keeps callers that still expect public-only validation.
+func validatePublicRelPath(domain, rel string, allowEmpty bool) error {
+	return validateTreeRelPath(domain, sites.TreePublic, rel, allowEmpty)
 }
 
 // ValidateListPublicDirArgs validates ListPublicDir arguments.
 func ValidateListPublicDirArgs(a ListPublicDirArgs) error {
-	return validatePublicRelPath(a.Domain, a.Path, true)
+	return validateTreeRelPath(a.Domain, a.Tree, a.Path, true)
 }
 
 // ValidateMkdirPublicArgs validates MkdirPublic arguments.
 func ValidateMkdirPublicArgs(a MkdirPublicArgs) error {
-	return validatePublicRelPath(a.Domain, a.Path, false)
+	if err := denyIPCLogsWrite(a.Tree); err != nil {
+		return err
+	}
+	return validateTreeRelPath(a.Domain, a.Tree, a.Path, false)
 }
 
 // ValidateRenamePublicArgs validates RenamePublic arguments.
 func ValidateRenamePublicArgs(a RenamePublicArgs) error {
-	if err := validatePublicRelPath(a.Domain, a.From, false); err != nil {
+	if err := denyIPCLogsWrite(a.Tree); err != nil {
+		return err
+	}
+	if err := validateTreeRelPath(a.Domain, a.Tree, a.From, false); err != nil {
 		return fmt.Errorf("from: %w", err)
 	}
-	if err := validatePublicRelPath(a.Domain, a.To, false); err != nil {
+	if err := validateTreeRelPath(a.Domain, a.Tree, a.To, false); err != nil {
+		return fmt.Errorf("to: %w", err)
+	}
+	return nil
+}
+
+// ValidateCopyPublicArgs validates CopyPublic arguments.
+func ValidateCopyPublicArgs(a CopyPublicArgs) error {
+	if err := denyIPCLogsWrite(a.Tree); err != nil {
+		return err
+	}
+	if err := validateTreeRelPath(a.Domain, a.Tree, a.From, false); err != nil {
+		return fmt.Errorf("from: %w", err)
+	}
+	if err := validateTreeRelPath(a.Domain, a.Tree, a.To, false); err != nil {
 		return fmt.Errorf("to: %w", err)
 	}
 	return nil
@@ -216,12 +263,20 @@ func ValidateRenamePublicArgs(a RenamePublicArgs) error {
 
 // ValidateDeletePublicPathArgs validates DeletePublicPath arguments.
 func ValidateDeletePublicPathArgs(a DeletePublicPathArgs) error {
-	return validatePublicRelPath(a.Domain, a.Path, false)
+	return validateTreeRelPath(a.Domain, a.Tree, a.Path, false)
 }
 
 // ValidateReadPublicFileArgs validates ReadPublicFile arguments.
 func ValidateReadPublicFileArgs(a ReadPublicFileArgs) error {
-	return validatePublicRelPath(a.Domain, a.Path, false)
+	return validateTreeRelPath(a.Domain, a.Tree, a.Path, false)
+}
+
+func archiveExtOK(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.HasSuffix(lower, ".zip") ||
+		strings.HasSuffix(lower, ".tar") ||
+		strings.HasSuffix(lower, ".tar.gz") ||
+		strings.HasSuffix(lower, ".tgz")
 }
 
 // ValidateExtractPublicArchiveArgs validates ExtractPublicArchive arguments.
@@ -229,38 +284,51 @@ func ValidateExtractPublicArchiveArgs(a ExtractPublicArchiveArgs) error {
 	if err := ValidateDomain(a.Domain); err != nil {
 		return err
 	}
-	if err := validatePublicRelPath(a.Domain, a.Dest, true); err != nil {
+	if err := denyIPCLogsWrite(a.Tree); err != nil {
+		return err
+	}
+	t, err := normalizeIPCTree(a.Tree)
+	if err != nil {
+		return err
+	}
+	if err := validateTreeRelPath(a.Domain, t, a.Dest, true); err != nil {
 		return fmt.Errorf("dest: %w", err)
 	}
-	p := filepath.Clean(strings.TrimSpace(a.ArchivePath))
-	if p == "" || p == "." {
-		return fmt.Errorf("archive_path is required")
-	}
-	if !filepath.IsAbs(p) {
-		return fmt.Errorf("archive_path must be absolute")
-	}
-	lower := strings.ToLower(p)
-	okExt := strings.HasSuffix(lower, ".zip") ||
-		strings.HasSuffix(lower, ".tar") ||
-		strings.HasSuffix(lower, ".tar.gz") ||
-		strings.HasSuffix(lower, ".tgz")
-	if !okExt {
-		return fmt.Errorf("archive_path must be .zip, .tar, .tar.gz or .tgz")
-	}
-	domain := strings.ToLower(a.Domain)
-	allowedPrefixes := []string{
-		filepath.Join(sitesRoot, domain, "tmp") + string(filepath.Separator),
-		filepath.Join("/var/lib/webor/uploads", domain) + string(filepath.Separator),
-	}
-	ok := false
-	for _, prefix := range allowedPrefixes {
-		if strings.HasPrefix(p, prefix) {
-			ok = true
-			break
+	rel := strings.TrimSpace(a.Path)
+	abs := filepath.Clean(strings.TrimSpace(a.ArchivePath))
+	if rel != "" {
+		if err := validateTreeRelPath(a.Domain, t, rel, false); err != nil {
+			return fmt.Errorf("path: %w", err)
 		}
-	}
-	if !ok {
-		return fmt.Errorf("archive_path %q not under allowed upload directories", p)
+		if !archiveExtOK(rel) {
+			return fmt.Errorf("path must be .zip, .tar, .tar.gz or .tgz")
+		}
+	} else {
+		if abs == "" || abs == "." {
+			return fmt.Errorf("archive_path or path is required")
+		}
+		if !filepath.IsAbs(abs) {
+			return fmt.Errorf("archive_path must be absolute")
+		}
+		if !archiveExtOK(abs) {
+			return fmt.Errorf("archive_path must be .zip, .tar, .tar.gz or .tgz")
+		}
+		domain := strings.ToLower(a.Domain)
+		allowedPrefixes := []string{
+			filepath.Join(sitesRoot, domain, "tmp") + string(filepath.Separator),
+			filepath.Join("/var/lib/webor/uploads", domain) + string(filepath.Separator),
+			filepath.Join(sitesRoot, domain, t) + string(filepath.Separator),
+		}
+		ok := false
+		for _, prefix := range allowedPrefixes {
+			if strings.HasPrefix(abs, prefix) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return fmt.Errorf("archive_path %q not under allowed directories", abs)
+		}
 	}
 	switch strings.ToLower(strings.TrimSpace(a.Format)) {
 	case "", "zip", "tar", "tar.gz", "tgz":

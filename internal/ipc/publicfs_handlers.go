@@ -3,9 +3,19 @@ package ipc
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/weborpanel/webor/internal/helper"
+	"github.com/weborpanel/webor/internal/sites"
 )
+
+func ipcTree(tree string) string {
+	t, err := sites.NormalizeTree(tree)
+	if err != nil {
+		return sites.TreePublic
+	}
+	return t
+}
 
 func makeListPublicDir(ops *helper.Ops) HandlerFunc {
 	return func(req Request, _ PeerCred) Response {
@@ -16,7 +26,7 @@ func makeListPublicDir(ops *helper.Ops) HandlerFunc {
 		if err := ValidateListPublicDirArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		entries, err := ops.ListPublicDir(args.Domain, args.Path)
+		entries, err := ops.ListTreeDir(args.Domain, ipcTree(args.Tree), args.Path)
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
@@ -37,10 +47,11 @@ func makeMkdirPublic(ops *helper.Ops) HandlerFunc {
 		if err := ValidateMkdirPublicArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		if err := ops.MkdirPublic(args.Domain, args.Path); err != nil {
+		tree := ipcTree(args.Tree)
+		if err := ops.MkdirTree(args.Domain, tree, args.Path); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		return Response{ID: req.ID, OK: true, Message: fmt.Sprintf("mkdir public/%s", args.Path)}
+		return Response{ID: req.ID, OK: true, Message: fmt.Sprintf("mkdir %s/%s", tree, args.Path)}
 	}
 }
 
@@ -53,10 +64,26 @@ func makeRenamePublic(ops *helper.Ops) HandlerFunc {
 		if err := ValidateRenamePublicArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		if err := ops.RenamePublic(args.Domain, args.From, args.To); err != nil {
+		if err := ops.RenameTree(args.Domain, ipcTree(args.Tree), args.From, args.To); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
 		return Response{ID: req.ID, OK: true, Message: fmt.Sprintf("renamed %s -> %s", args.From, args.To)}
+	}
+}
+
+func makeCopyPublic(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args CopyPublicArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateCopyPublicArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		if err := ops.CopyTree(args.Domain, ipcTree(args.Tree), args.From, args.To); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		return Response{ID: req.ID, OK: true, Message: fmt.Sprintf("copied %s -> %s", args.From, args.To)}
 	}
 }
 
@@ -69,10 +96,11 @@ func makeDeletePublicPath(ops *helper.Ops) HandlerFunc {
 		if err := ValidateDeletePublicPathArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		if err := ops.DeletePublicPath(args.Domain, args.Path, args.Recursive); err != nil {
+		tree := ipcTree(args.Tree)
+		if err := ops.DeleteTreePath(args.Domain, tree, args.Path, args.Recursive); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		return Response{ID: req.ID, OK: true, Message: fmt.Sprintf("deleted public/%s", args.Path)}
+		return Response{ID: req.ID, OK: true, Message: fmt.Sprintf("deleted %s/%s", tree, args.Path)}
 	}
 }
 
@@ -85,7 +113,7 @@ func makeReadPublicFile(ops *helper.Ops) HandlerFunc {
 		if err := ValidateReadPublicFileArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		name, b64, size, err := ops.ReadPublicFileBase64(args.Domain, args.Path)
+		name, b64, size, err := ops.ReadTreeFileBase64(args.Domain, ipcTree(args.Tree), args.Path)
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
@@ -106,7 +134,16 @@ func makeExtractPublicArchive(ops *helper.Ops) HandlerFunc {
 		if err := ValidateExtractPublicArchiveArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		dest, err := ops.ExtractPublicArchive(args.Domain, args.ArchivePath, args.Dest, args.Format)
+		tree := ipcTree(args.Tree)
+		var (
+			dest string
+			err  error
+		)
+		if strings.TrimSpace(args.Path) != "" {
+			dest, err = ops.ExtractTreeArchiveRel(args.Domain, tree, args.Path, args.Dest, args.Format)
+		} else {
+			dest, err = ops.ExtractTreeArchive(args.Domain, tree, args.ArchivePath, args.Dest, args.Format)
+		}
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}

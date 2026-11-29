@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/weborpanel/webor/internal/auth"
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/helper"
+	"github.com/weborpanel/webor/internal/sites"
 )
 
 // DefaultHandlers returns handlers without an approval store (tests / limited).
@@ -30,6 +32,7 @@ func Handlers(ops *helper.Ops, store *auth.Store, log *audit.Logger) map[string]
 		OpListPublicDir:          makeListPublicDir(ops),
 		OpMkdirPublic:            makeMkdirPublic(ops),
 		OpRenamePublic:           makeRenamePublic(ops),
+		OpCopyPublic:             makeCopyPublic(ops),
 		OpDeletePublicPath:       makeDeletePublicPath(ops),
 		OpReadPublicFile:         makeReadPublicFile(ops),
 		OpExtractPublicArchive:   makeExtractPublicArchive(ops),
@@ -237,15 +240,31 @@ func makeWritePublicFile(ops *helper.Ops) HandlerFunc {
 		if err := ValidateWritePublicFileArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		if err := ops.WritePublicFile(args.Domain, args.Path, []byte(args.Content)); err != nil {
+		data, err := decodeWritePublicContent(args)
+		if err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		tree, _ := sites.NormalizeTree(args.Tree)
+		if err := ops.WriteTreeFile(args.Domain, tree, args.Path, data); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
 		return Response{
 			ID:      req.ID,
 			OK:      true,
-			Message: fmt.Sprintf("wrote public/%s for %s", args.Path, args.Domain),
+			Message: fmt.Sprintf("wrote %s/%s for %s", tree, args.Path, args.Domain),
 		}
 	}
+}
+
+func decodeWritePublicContent(args WritePublicFileArgs) ([]byte, error) {
+	if strings.TrimSpace(args.ContentBase64) != "" {
+		data, err := base64.StdEncoding.DecodeString(args.ContentBase64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid content_base64: %w", err)
+		}
+		return data, nil
+	}
+	return []byte(args.Content), nil
 }
 
 func makeDeployStaticZip(ops *helper.Ops) HandlerFunc {

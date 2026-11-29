@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Modal from './Modal.svelte';
-	import Icon from './Icon.svelte';
 	import { api, errorMessage } from '#lib/api.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
@@ -11,7 +10,6 @@
 	let { open = $bindable() }: Props = $props();
 
 	let name = $state('');
-	let kind = $state<'static' | 'app'>('static');
 	let submitting = $state(false);
 	let error = $state('');
 
@@ -29,12 +27,12 @@
 		}
 		submitting = true;
 		try {
-			await api('/api/sites', { method: 'POST', json: { name: domain, type: kind } });
+			await api('/api/sites', { method: 'POST', json: { name: domain } });
 			toasts.success(`Created ${domain}`);
 			open = false;
 			name = '';
 			void overview.refresh();
-			await goto(`/sites/${encodeURIComponent(domain)}`);
+			await goto(`/sites/${encodeURIComponent(domain)}?setup=1`);
 		} catch (err) {
 			error = errorMessage(err, 'Could not add site');
 		} finally {
@@ -46,7 +44,7 @@
 <Modal
 	bind:open
 	title="Add site"
-	description="Creates the site user, directories and Caddy route."
+	description="Creates the site user, public/ directory and Caddy route. Choose how it serves traffic on the next screen."
 	locked={submitting}
 	onclose={() => (error = '')}
 >
@@ -70,28 +68,6 @@
 			{/if}
 		</label>
 
-		<fieldset>
-			<legend>Type</legend>
-			<div class="types">
-				<label class={['type', kind === 'static' && 'on']}>
-					<input type="radio" name="kind" value="static" bind:group={kind} />
-					<Icon name="file" size={18} />
-					<span>
-						<strong>Static</strong>
-						<small>HTML, assets, SPA builds served by Caddy</small>
-					</span>
-				</label>
-				<label class={['type', kind === 'app' && 'on']}>
-					<input type="radio" name="kind" value="app" bind:group={kind} />
-					<Icon name="rocket" size={18} />
-					<span>
-						<strong>App</strong>
-						<small>A binary or git build run as a systemd service</small>
-					</span>
-				</label>
-			</div>
-		</fieldset>
-
 		{#if error}<p class="wbr-error" role="alert">{error}</p>{/if}
 	</form>
 
@@ -113,79 +89,5 @@
 
 	.hint.bad {
 		color: var(--danger);
-	}
-
-	fieldset {
-		border: 0;
-		padding: 0;
-		margin: 0;
-	}
-
-	legend {
-		font-weight: 700;
-		font-size: 0.88rem;
-		margin-bottom: 0.35rem;
-	}
-
-	.types {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 0.6rem;
-	}
-
-	.type {
-		position: relative;
-		display: flex;
-		gap: 0.6rem;
-		align-items: flex-start;
-		padding: 0.75rem;
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius);
-		cursor: pointer;
-		color: var(--muted);
-	}
-
-	.type:hover {
-		border-color: var(--accent);
-	}
-
-	.type.on {
-		border-color: var(--accent);
-		background: var(--accent-soft);
-		color: var(--accent);
-		box-shadow: 0 0 0 1px var(--accent);
-	}
-
-	.type:has(input:focus-visible) {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-
-	.type input {
-		position: absolute;
-		opacity: 0;
-		pointer-events: none;
-	}
-
-	.type span {
-		display: grid;
-		gap: 0.1rem;
-	}
-
-	.type strong {
-		color: var(--text);
-		font-size: 0.92rem;
-	}
-
-	.type small {
-		font-size: 0.78rem;
-		color: var(--muted);
-		line-height: 1.35;
-	}
-
-	@media (max-width: 480px) {
-		.types {
-			grid-template-columns: 1fr;
-		}
 	}
 </style>

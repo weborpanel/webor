@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import Card from '#lib/components/Card.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Skeleton from '#lib/components/Skeleton.svelte';
+	import SiteSetupWizard from '#lib/components/SiteSetupWizard.svelte';
 	import Gauge from '#lib/charts/Gauge.svelte';
 	import TimeSeriesChart from '#lib/charts/TimeSeriesChart.svelte';
 	import type { IconName } from '#lib/icons/paths.ts';
@@ -11,6 +13,7 @@
 	import { overview } from '#lib/stores/overview.svelte.ts';
 	import { request } from '#lib/api.ts';
 	import { formatBytes, formatPct, pctOf } from '#lib/format.ts';
+	import { setupDoneKey } from '#lib/siteNav.ts';
 
 	const site = getSite();
 
@@ -30,6 +33,8 @@
 	let resourcesLoading = $state(false);
 	let dbCount = $state<number | null>(null);
 	let cacheAttached = $state<boolean | null>(null);
+	let backendCount = $state<number | null>(null);
+	let showSetup = $state(false);
 
 	const metrics = new MetricsQuery(site.path('/metrics'), '24h');
 
@@ -42,57 +47,62 @@
 
 	type Step = { key: string; label: string; done: boolean | null; href: string; icon: IconName; hint: string };
 
-	let steps = $derived.by((): Step[] => [
-		site.isApp
-			? {
-					key: 'deploy',
-					label: 'Deploy a release',
-					done: resources ? !!resources.app_active || !!summary?.active : null,
-					href: site.href('/deploy'),
-					icon: 'rocket',
-					hint: 'Upload a binary or build from git'
-				}
-			: {
-					key: 'upload',
-					label: 'Upload site files',
-					done: null,
-					href: site.href('/files'),
-					icon: 'upload',
-					hint: `Files go under ${site.root}/`
-				},
-		{
-			key: 'dns',
-			label: 'Point DNS at this server',
-			done: site.https ? true : null,
-			href: site.href('/domains'),
-			icon: 'globe',
-			hint: 'Run the DNS check'
-		},
-		{
-			key: 'https',
-			label: 'Enable HTTPS',
-			done: site.https,
-			href: site.href('/domains'),
-			icon: 'lock',
-			hint: "Free certificate from Let's Encrypt"
-		},
-		{
-			key: 'db',
-			label: 'Attach a database',
-			done: dbCount == null ? null : dbCount > 0,
-			href: site.href('/databases'),
-			icon: 'database',
-			hint: 'SQLite, Postgres or MariaDB (optional)'
-		},
-		{
-			key: 'cache',
-			label: 'Attach a cache',
-			done: cacheAttached,
-			href: site.href('/cache'),
-			icon: 'zap',
-			hint: 'Install Valkey as root, then attach (optional)'
+	let steps = $derived.by((): Step[] => {
+		const list: Step[] = [];
+		list.push({
+			key: 'upload',
+			label: 'Upload site files',
+			done: null,
+			href: site.href('/files'),
+			icon: 'upload',
+			hint: site.isApp ? 'App process via CI or legacy /deploy URL' : `Files go under ${site.root}/`
+		});
+		if (!site.isApp) {
+			list.push({
+				key: 'serving',
+				label: 'Add a serving path',
+				done: backendCount == null ? null : backendCount > 0,
+				href: site.href('/api'),
+				icon: 'server',
+				hint: 'Optional API or SSR process'
+			});
 		}
-	]);
+		list.push(
+			{
+				key: 'dns',
+				label: 'Point DNS at this server',
+				done: site.https ? true : null,
+				href: site.href('/domains'),
+				icon: 'globe',
+				hint: 'Run the DNS check'
+			},
+			{
+				key: 'https',
+				label: 'Enable HTTPS',
+				done: site.https,
+				href: site.href('/domains'),
+				icon: 'lock',
+				hint: "Free certificate from Let's Encrypt"
+			},
+			{
+				key: 'db',
+				label: 'Attach a database',
+				done: dbCount == null ? null : dbCount > 0,
+				href: site.href('/databases'),
+				icon: 'database',
+				hint: 'SQLite, Postgres or MariaDB (optional)'
+			},
+			{
+				key: 'cache',
+				label: 'Attach a cache',
+				done: cacheAttached,
+				href: site.href('/cache'),
+				icon: 'zap',
+				hint: 'Install Valkey as root, then attach (optional)'
+			}
+		);
+		return list;
+	});
 
 	let doneCount = $derived(steps.filter((s) => s.done).length);
 
@@ -115,25 +125,71 @@
 
 	async function loadExtras() {
 		try {
-			const [db, cache] = await Promise.all([
+			const tasks: [
+				ReturnType<typeof request<{ databases?: unknown[] }>>,
+				ReturnType<
+					typeof request<{
+						attached?: boolean;
+						username?: string;
+						cache?: { attached?: boolean; username?: string } | null;
+					}>
+				>,
+				ReturnType<typeof request<{ backends?: unknown[] }>> | null
+			] = [
 				request<{ databases?: unknown[] }>(site.path('/databases')),
-				request<{ attached?: boolean; username?: string; cache?: { attached?: boolean; username?: string } | null }>(
-					site.path('/cache')
-				)
-			]);
+				request(site.path('/cache')),
+				site.isApp ? null : request<{ backends?: unknown[] }>(site.path('/backends'))
+			];
+			const [db, cache, backends] = await Promise.all(tasks);
 			if (db.ok) dbCount = db.data.databases?.length ?? 0;
 			if (cache.ok) {
 				const c = cache.data.cache;
 				cacheAttached = !!(c ? (c.attached ?? c.username) : (cache.data.attached ?? cache.data.username));
+			}
+			if (backends?.ok) {
+				backendCount = (backends.data.backends ?? []).length;
+			} else if (site.isApp) {
+				backendCount = 0;
 			}
 		} catch {
 			// checklist falls back to "unknown"
 		}
 	}
 
+	function evaluateSetup() {
+		if (site.isApp) {
+			showSetup = false;
+			return;
+		}
+		const force = page.url.searchParams.get('setup') === '1';
+		let done = false;
+		try {
+			done = localStorage.getItem(setupDoneKey(site.name)) === '1';
+		} catch {
+			done = false;
+		}
+		if (force) {
+			showSetup = true;
+			return;
+		}
+		if (done || (backendCount != null && backendCount > 0)) {
+			showSetup = false;
+			return;
+		}
+		showSetup = true;
+	}
+
+	function onSetupDone() {
+		showSetup = false;
+		if (typeof history !== 'undefined' && page.url.searchParams.has('setup')) {
+			history.replaceState(history.state, '', page.url.pathname);
+		}
+		void loadExtras();
+	}
+
 	onMount(() => {
 		void loadResources();
-		void loadExtras();
+		void loadExtras().then(() => evaluateSetup());
 		void metrics.load();
 		void overview.ensure(30_000);
 		return poll(() => {
@@ -145,6 +201,9 @@
 
 <div class="layout">
 	<div class="main">
+		{#if showSetup && !site.isApp}
+			<SiteSetupWizard ondone={onSetupDone} />
+		{/if}
 		<Card title="Resources" description="Live usage compared with this site's limits">
 			{#snippet actions()}
 				<button

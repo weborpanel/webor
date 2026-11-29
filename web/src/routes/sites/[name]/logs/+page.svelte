@@ -54,6 +54,16 @@
 	});
 </script>
 
+<div class="head">
+	<div>
+		<h2>Logs</h2>
+		<p>Stream tails for this site. Manage files under <code>logs/</code> in Files.</p>
+	</div>
+	<a class="wbr-btn wbr-btn-ghost" href={site.href('/files?tree=logs')}>
+		Open folder
+	</a>
+</div>
+
 {#if !ready}
 	<p class="wbr-muted">Loading…</p>
 {:else if streams.length === 0}
@@ -63,7 +73,7 @@
 		description="Access logs are always available for static sites. Add an API, cron entry, or job for more streams."
 	>
 		{#if !site.isApp}
-			<a class="wbr-btn" href={site.href('/api')}>Add an API</a>
+			<a class="wbr-btn" href={site.href('/api')}>Add a serving path</a>
 		{/if}
 	</EmptyState>
 {:else}
@@ -76,3 +86,21 @@
 		emptyDescription="Access logs are always available for static sites. Add an API, cron entry, or job for more streams."
 	/>
 {/if}
+
+<style>
+	.head {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 1rem;
+		margin-bottom: 1rem;
+	}
+	.head h2 {
+		margin: 0 0 0.25rem;
+	}
+	.head p {
+		margin: 0;
+		opacity: 0.75;
+		font-size: 0.9rem;
+	}
+</style>

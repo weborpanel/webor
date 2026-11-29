@@ -19,6 +19,7 @@
 
 	type RuntimeMode = 'binary' | 'node' | 'custom';
 	type ArtifactKind = 'zip' | 'binary';
+	type DetailTab = 'artifact' | 'runtime' | 'settings' | 'logs';
 	type BackendInfo = {
 		enabled?: boolean;
 		id?: string;
@@ -43,6 +44,7 @@
 	let savingRun = $state(false);
 	let deploying = $state(false);
 	let showAdd = $state(false);
+	let detailTab = $state<DetailTab>('artifact');
 
 	let prefix = $state('/api');
 	let detailLogUnit = $state('');
@@ -62,8 +64,10 @@
 	let selected = $derived(backends.find((b) => b.id === selectedId) ?? null);
 	let isNode = $derived(runtimeMode === 'node' || runtimeMode === 'custom');
 	let atCap = $derived(backends.length >= MAX_BACKENDS);
-	let publicBase = $derived.by(() => {
-		const p = (prefix.trim() || '/api').replace(/\/$/, '') || '';
+	let isRootSelected = $derived((selected?.prefix || '') === '/');
+	let isRootPrefix = $derived((prefix.trim() || '/api') === '/');
+	let selectedPublicUrl = $derived.by(() => {
+		const p = (selected?.prefix || '/api').replace(/\/$/, '') || '';
 		return p === '' || p === '/' ? `https://${site.name}` : `https://${site.name}${p}`;
 	});
 	let preferExt = $derived(isNode ? ['.js', '.mjs', '.cjs'] : ([] as string[]));
@@ -71,8 +75,8 @@
 	let selectedDir = $derived(selected?.dir || (selected?.id ? `apis/${selected.id}` : 'apis/…'));
 	let detailLogOptions = $derived.by(() => {
 		if (!selected?.id) return [];
-		const opts = [{ value: `api:${selected.id}`, label: 'This API' }];
-		if (backends.length > 1) opts.push({ value: 'apis', label: 'All APIs' });
+		const opts = [{ value: `api:${selected.id}`, label: 'This path' }];
+		if (backends.length > 1) opts.push({ value: 'apis', label: 'All paths' });
 		return opts;
 	});
 
@@ -140,6 +144,7 @@
 		const b = backends.find((x) => x.id === id) ?? null;
 		syncForm(b);
 		detailLogUnit = id ? `api:${id}` : '';
+		detailTab = 'artifact';
 	}
 
 	function onRuntimeModeChange(mode: RuntimeMode) {
@@ -157,7 +162,7 @@
 			]);
 			if (vers.ok) nodeChoices = vers.data.versions ?? [];
 			if (!br.ok) {
-				loadError = br.data.error || 'Could not load APIs';
+				loadError = br.data.error || 'Could not load serving paths';
 				return;
 			}
 			loadError = '';
@@ -240,13 +245,24 @@
 	async function saveSettings(e: SubmitEvent) {
 		e.preventDefault();
 		if (!selected?.id) return;
+		const nextPrefix = prefix.trim() || '/api';
+		if (nextPrefix === '/' && selected.prefix !== '/') {
+			const ok = await confirmDialog({
+				title: 'Serve the whole hostname?',
+				message:
+					'This process will handle all requests. Files under public/ will not be served until you remove or change this path. For a SPA plus API, use /api instead.',
+				confirmLabel: 'Use path /',
+				danger: true
+			});
+			if (!ok) return;
+		}
 		saving = true;
 		try {
 			const r = await request<{ backend?: BackendInfo }>(site.path(`/backends/${selected.id}`), {
 				method: 'PATCH',
 				json: {
-					prefix: prefix.trim() || '/api',
-					paths: parseExtraPaths(extraPaths),
+					prefix: nextPrefix,
+					paths: isRootPrefix ? [] : parseExtraPaths(extraPaths),
 					websocket
 				}
 			});
@@ -310,9 +326,9 @@
 		const id = selected.id;
 		const label = selected.prefix || '/api';
 		const ok = await confirmDialog({
-			title: 'Detach API?',
+			title: 'Remove serving path?',
 			message: `Remove the process and path proxy for ${label} on ${site.name}. Files under ${selectedDir}/ stay on disk.`,
-			confirmLabel: 'Detach',
+			confirmLabel: 'Remove',
 			danger: true,
 			typeToConfirm: label
 		});
@@ -321,10 +337,10 @@
 		try {
 			const r = await request(site.path(`/backends/${id}`), { method: 'DELETE' });
 			if (!r.ok) {
-				toasts.error(r.data.error || 'Could not detach');
+				toasts.error(r.data.error || 'Could not remove path');
 				return;
 			}
-			toasts.success('API detached');
+			toasts.success('Serving path removed');
 			upload = null;
 			selectedId = '';
 			await load();
@@ -345,99 +361,118 @@
 {#if site.isApp}
 	<EmptyState
 		icon="server"
-		title="API backends attach to static sites"
-		description="Use Deploy for app sites."
+		title="Serving paths are for static sites"
+		description="Legacy app site; serving paths are for static sites. Use Files to manage this site’s content."
 	>
-		<a class="wbr-btn" href={site.href('/deploy')}>Go to Deploy</a>
+		<a class="wbr-btn" href={site.href('/files')}>Go to Files</a>
 	</EmptyState>
 {:else}
-	<div class="layout">
-		<Card
-			title="APIs"
-			description={`Run Linux binaries or Node apps behind path prefixes. Each API is its own process. Webor injects PORT and proxies traffic. At most ${MAX_BACKENDS} per site.`}
-		>
-			{#snippet actions()}
-				{#if backends.length > 0 && !showAdd && !atCap}
-					<button
-						type="button"
-						class="wbr-btn sm"
-						disabled={loading || busy}
-						onclick={() => (showAdd = true)}
-					>
-						<Icon name="plus" size={14} />
-						Add API
-					</button>
-				{/if}
+	<Card
+		title="Serving paths"
+		description={`Map URL paths to Linux binaries or Node processes. Each path is its own process. Webor injects PORT and proxies traffic. At most ${MAX_BACKENDS} per site.`}
+	>
+		{#snippet actions()}
+			<button
+				type="button"
+				class="wbr-btn wbr-btn-ghost sm"
+				disabled={loading || busy}
+				onclick={load}
+				aria-label="Refresh serving paths"
+			>
+				<Icon name="refresh" size={14} />
+			</button>
+		{/snippet}
+
+		<p class="card-hint">
+			Each path has a folder under <code>apis/</code>. Read <code>PORT</code> from the environment, or ship with
+			<code>kind: api</code> and the path’s <code>backend-id</code>.
+		</p>
+
+		{#if loadError}<p class="wbr-error">{loadError}</p>{/if}
+
+		{#if loading && backends.length === 0}
+			<Skeleton lines={4} />
+		{:else if showAdd || backends.length === 0}
+			{#if backends.length > 0}
 				<button
 					type="button"
-					class="wbr-btn wbr-btn-ghost sm"
-					disabled={loading || busy}
-					onclick={load}
-					aria-label="Refresh APIs"
+					class="wbr-btn wbr-btn-ghost sm back-list"
+					disabled={busy}
+					onclick={() => (showAdd = false)}
 				>
-					<Icon name="refresh" size={14} />
+					<Icon name="chevronLeft" size={14} /> Back to list
 				</button>
-			{/snippet}
+			{/if}
+			<ApiSetupWizard
+				{nodeChoices}
+				ondone={(id) => void onWizardDone(id)}
+				oncancel={() => {
+					showAdd = false;
+					void load();
+				}}
+			/>
+		{:else}
+			<div class="split">
+				<aside class="rail" aria-label="Serving paths">
+					{#if !atCap}
+						<button
+							type="button"
+							class="wbr-btn sm add-path"
+							disabled={loading || busy}
+							onclick={() => (showAdd = true)}
+						>
+							<Icon name="plus" size={14} />
+							Add path
+						</button>
+					{/if}
+					<ul class="path-list">
+						{#each backends as b (b.id)}
+							<li>
+								<button
+									type="button"
+									class={['path-row', selectedId === b.id && 'on']}
+									onclick={() => selectBackend(b.id || '')}
+								>
+									<span class="path-meta">
+										<strong>{b.prefix || '/api'}</strong>
+										<span class="badges">
+											<span class="wbr-badge neutral">{runtimeBadge(b)}</span>
+											{#if b.active}
+												<span class="wbr-badge ok">running</span>
+											{:else}
+												<span class="wbr-badge warn">stopped</span>
+											{/if}
+										</span>
+									</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</aside>
 
-			{#if loadError}<p class="wbr-error">{loadError}</p>{/if}
-
-			{#if loading && backends.length === 0}
-				<Skeleton lines={4} />
-			{:else if showAdd || backends.length === 0}
-				{#if backends.length > 0}
-					<button
-						type="button"
-						class="wbr-btn wbr-btn-ghost sm back-list"
-						disabled={busy}
-						onclick={() => (showAdd = false)}
-					>
-						<Icon name="chevronLeft" size={14} /> Back to list
-					</button>
-				{/if}
-				<ApiSetupWizard
-					{nodeChoices}
-					ondone={(id) => void onWizardDone(id)}
-					oncancel={() => {
-						showAdd = false;
-						void load();
-					}}
-				/>
-			{:else}
-				<ul class="api-list">
-					{#each backends as b (b.id)}
-						<li>
-							<button
-								type="button"
-								class={['api-row', selectedId === b.id && 'on']}
-								onclick={() => selectBackend(b.id || '')}
-							>
-								<span class="ic" aria-hidden="true"><Icon name="server" size={16} /></span>
-								<span class="api-meta">
-									<strong>{b.prefix || '/api'}</strong>
-									<span class="wbr-badge neutral">{runtimeBadge(b)}</span>
-									{#if b.active}
+				{#if selected}
+					<div class="detail">
+						<header class="detail-head">
+							<div class="title-block">
+								<h2 class="path-title">{selected.prefix || '/api'}</h2>
+								<div class="badges">
+									{#if selected.active}
 										<span class="wbr-badge ok">running</span>
 									{:else}
 										<span class="wbr-badge warn">stopped</span>
 									{/if}
-								</span>
-							</button>
-						</li>
-					{/each}
-				</ul>
-
-				{#if selected}
-					<div class="detail">
-						<div class="head">
-							<span class="ic" aria-hidden="true"><Icon name="server" size={18} /></span>
-							<div class="title">
-								<strong>{selected.prefix || '/api'}</strong>
-								{#if selected.active}
-									<span class="wbr-badge ok">running</span>
-								{:else}
-									<span class="wbr-badge warn">stopped</span>
-								{/if}
-								<span class="wbr-badge neutral">{runtimeBadge(selected)}</span>
+									<span class="wbr-badge neutral">{runtimeBadge(selected)}</span>
+								</div>
+								<p class="meta-line">
+									<a href={selectedPublicUrl} target="_blank" rel="noopener noreferrer">{selectedPublicUrl}</a>
+									{#if selected.id}
+										<span class="sep" aria-hidden="true">·</span>
+										<span>
+											<code>backend-id</code>
+											<code class="id">{selected.id}</code>
+										</span>
+									{/if}
+								</p>
 							</div>
 							<div class="acts">
 								<button
@@ -455,191 +490,221 @@
 									disabled={busy || saving || savingRun || deploying || restarting}
 									onclick={detach}
 								>
-									<Icon name="trash" size={13} /> Detach
+									<Icon name="trash" size={13} /> Remove
 								</button>
 							</div>
+						</header>
+
+						{#if isRootSelected}
+							<div class="ssr-banner" role="alert">
+								<p>
+									This process owns the whole hostname. Files under <code>public/</code> are
+									<strong>not</strong> served while this path is <code>/</code>.
+								</p>
+							</div>
+						{/if}
+
+						<div class="detail-tabs" role="tablist" aria-label="Path details">
+							<button
+								type="button"
+								role="tab"
+								class={['tab', detailTab === 'artifact' && 'on']}
+								aria-selected={detailTab === 'artifact'}
+								onclick={() => (detailTab = 'artifact')}
+							>
+								Artifact
+							</button>
+							<button
+								type="button"
+								role="tab"
+								class={['tab', detailTab === 'runtime' && 'on']}
+								aria-selected={detailTab === 'runtime'}
+								onclick={() => (detailTab = 'runtime')}
+							>
+								Runtime
+							</button>
+							<button
+								type="button"
+								role="tab"
+								class={['tab', detailTab === 'settings' && 'on']}
+								aria-selected={detailTab === 'settings'}
+								onclick={() => (detailTab = 'settings')}
+							>
+								Settings
+							</button>
+							<button
+								type="button"
+								role="tab"
+								class={['tab', detailTab === 'logs' && 'on']}
+								aria-selected={detailTab === 'logs'}
+								onclick={() => (detailTab = 'logs')}
+							>
+								Logs
+							</button>
 						</div>
 
-						<div class="env-box" role="note">
-							{#if isNode}
-								<p>
-									Listen on <code>process.env.PORT</code> (and optional <code>HOST</code>, default
-									<code>127.0.0.1</code>). Working directory is
-									<code>{selectedDir}/</code>. Webor sets <code>PORT</code> /
-									<code>WBR_PORT</code> — you never pick a port.
+						{#if detailTab === 'artifact'}
+							<form class="pane" onsubmit={deployUpload}>
+								<p class="pane-hint">
+									Zip extracts into <code>{selectedDir}/</code>; binary installs as
+									<code>{selectedDir}/server</code>. Or use CI with <code>kind: api</code>.
 								</p>
-								<pre class="snippet">const port = process.env.PORT || 3000;</pre>
-							{:else}
-								<p>
-									Bind to <code>PORT</code> / <code>HOST</code> from the environment. Working directory
-									is <code>{selectedDir}/</code>. Webor sets <code>PORT</code> /
-									<code>WBR_PORT</code> on the service — you never pick a port.
-								</p>
-								<pre class="snippet">HOST=127.0.0.1 PORT=$PORT ./server</pre>
-							{/if}
-						</div>
-
-						<form class="runtime" onsubmit={saveRuntime}>
-							<h3>How it runs</h3>
-							<label class="wbr-field">
-								<span>Interpreter</span>
-								<select
-									value={runtimeMode}
-									disabled={savingRun || busy}
-									onchange={(e) => onRuntimeModeChange(e.currentTarget.value as RuntimeMode)}
-								>
-									<option value="binary">Binary (raw ExecStart)</option>
-									<option value="node">Node (managed)</option>
-									<option value="custom">Node (custom path)</option>
-								</select>
-							</label>
-							{#if runtimeMode === 'node'}
-								<label class="wbr-field">
-									<span>Node version</span>
-									<select bind:value={nodeVersion} disabled={savingRun || busy}>
-										{#each nodeChoices as v (v.id)}
-											<option value={v.id}>{v.label}</option>
-										{:else}
-											<option value="20">Node 20</option>
-											<option value="22">Node 22</option>
-											<option value="24">Node 24</option>
-										{/each}
-									</select>
-								</label>
-							{/if}
-							{#if runtimeMode === 'custom'}
-								<label class="wbr-field">
-									<span>Absolute path to node</span>
-									<input
-										bind:value={nodeCommand}
-										placeholder="/usr/local/bin/node"
-										disabled={savingRun || busy}
-										spellcheck="false"
-									/>
-								</label>
-							{/if}
-							<label class="wbr-field">
-								<span>{isNode ? 'Entry script' : 'Binary path'}</span>
-								<div class="entry-row">
-									<input
-										bind:value={entry}
-										placeholder={isNode ? 'server.js' : './server'}
-										disabled={savingRun || busy}
-										spellcheck="false"
-									/>
+								<div class="seg" role="group" aria-label="Artifact type">
 									<button
 										type="button"
-										class="wbr-btn wbr-btn-ghost sm"
-										disabled={savingRun || busy || !selected.id}
-										onclick={() => (showPicker = !showPicker)}
+										class={['seg-btn', artifactKind === 'zip' && 'on']}
+										disabled={deploying || busy}
+										onclick={() => (artifactKind = 'zip')}
 									>
-										<Icon name="search" size={14} />
-										{showPicker ? 'Hide' : 'Browse'}
+										Zip
+									</button>
+									<button
+										type="button"
+										class={['seg-btn', artifactKind === 'binary' && 'on']}
+										disabled={deploying || busy}
+										onclick={() => (artifactKind = 'binary')}
+									>
+										Binary
 									</button>
 								</div>
-								{#if showPicker && fsListUrl}
-									{#key fsListUrl}
-										<EntryPicker
-											listUrl={fsListUrl}
-											value={entry}
-											{preferExt}
-											disabled={savingRun || busy}
-											onselect={(path) => {
-												entry = path;
-											}}
-											onclose={() => (showPicker = false)}
-										/>
-									{/key}
+								<FileDrop
+									bind:file={upload}
+									label={artifactKind === 'zip' ? 'Choose a zip' : 'Choose a binary'}
+									accept={artifactKind === 'zip' ? '.zip,application/zip' : undefined}
+									disabled={deploying || busy}
+								/>
+								<button class="wbr-btn" type="submit" disabled={deploying || busy || !upload}>
+									<Icon name="upload" size={15} />
+									{deploying ? 'Uploading…' : 'Upload'}
+								</button>
+							</form>
+						{:else if detailTab === 'runtime'}
+							<form class="pane" onsubmit={saveRuntime}>
+								<p class="pane-hint">
+									Listen on <code>PORT</code> (Webor injects it). Working directory is
+									<code>{selectedDir}/</code>.
+								</p>
+								<label class="wbr-field">
+									<span>Interpreter</span>
+									<select
+										value={runtimeMode}
+										disabled={savingRun || busy}
+										onchange={(e) => onRuntimeModeChange(e.currentTarget.value as RuntimeMode)}
+									>
+										<option value="binary">Binary (raw ExecStart)</option>
+										<option value="node">Node (managed)</option>
+										<option value="custom">Node (custom path)</option>
+									</select>
+								</label>
+								{#if runtimeMode === 'node'}
+									<label class="wbr-field">
+										<span>Node version</span>
+										<select bind:value={nodeVersion} disabled={savingRun || busy}>
+											{#each nodeChoices as v (v.id)}
+												<option value={v.id}>{v.label}</option>
+											{:else}
+												<option value="20">Node 20</option>
+												<option value="22">Node 22</option>
+												<option value="24">Node 24</option>
+											{/each}
+										</select>
+									</label>
 								{/if}
-								<span class="hint">
-									Relative to <code>{selectedDir}/</code>. Default
-									<code>{defaultEntry(runtimeMode)}</code>.
-								</span>
-							</label>
-							<button class="wbr-btn" type="submit" disabled={savingRun || busy}>
-								<Icon name="check" size={15} />
-								{savingRun ? 'Saving…' : 'Save runtime'}
-							</button>
-						</form>
-
-						<form class="deploy" onsubmit={deployUpload}>
-							<h3>Deploy</h3>
-							<p class="deploy-hint">
-								Zip extracts into <code>{selectedDir}/</code>; binary installs as
-								<code>{selectedDir}/server</code>. The Files tab is <code>public/</code> only —
-								API artifacts are not there. Public URL: <code>{publicBase}/…</code>
-							</p>
-							<div class="seg" role="group" aria-label="Artifact type">
-								<button
-									type="button"
-									class={['seg-btn', artifactKind === 'zip' && 'on']}
-									disabled={deploying || busy}
-									onclick={() => (artifactKind = 'zip')}
-								>
-									Zip
+								{#if runtimeMode === 'custom'}
+									<label class="wbr-field">
+										<span>Absolute path to node</span>
+										<input
+											bind:value={nodeCommand}
+											placeholder="/usr/local/bin/node"
+											disabled={savingRun || busy}
+											spellcheck="false"
+										/>
+									</label>
+								{/if}
+								<label class="wbr-field">
+									<span>{isNode ? 'Entry script' : 'Binary path'}</span>
+									<div class="entry-row">
+										<input
+											bind:value={entry}
+											placeholder={isNode ? 'server.js' : './server'}
+											disabled={savingRun || busy}
+											spellcheck="false"
+										/>
+										<button
+											type="button"
+											class="wbr-btn wbr-btn-ghost sm"
+											disabled={savingRun || busy || !selected.id}
+											onclick={() => (showPicker = !showPicker)}
+										>
+											<Icon name="search" size={14} />
+											{showPicker ? 'Hide' : 'Browse'}
+										</button>
+									</div>
+									{#if showPicker && fsListUrl}
+										{#key fsListUrl}
+											<EntryPicker
+												listUrl={fsListUrl}
+												value={entry}
+												{preferExt}
+												disabled={savingRun || busy}
+												onselect={(path) => {
+													entry = path;
+												}}
+												onclose={() => (showPicker = false)}
+											/>
+										{/key}
+									{/if}
+									<span class="hint">
+										Relative to <code>{selectedDir}/</code>. Default
+										<code>{defaultEntry(runtimeMode)}</code>.
+									</span>
+								</label>
+								<button class="wbr-btn" type="submit" disabled={savingRun || busy}>
+									<Icon name="check" size={15} />
+									{savingRun ? 'Saving…' : 'Save runtime'}
 								</button>
-								<button
-									type="button"
-									class={['seg-btn', artifactKind === 'binary' && 'on']}
-									disabled={deploying || busy}
-									onclick={() => (artifactKind = 'binary')}
-								>
-									Binary
+							</form>
+						{:else if detailTab === 'settings'}
+							<form class="pane" onsubmit={saveSettings}>
+								<label class="wbr-field">
+									<span>Path prefix</span>
+									<input
+										bind:value={prefix}
+										placeholder="/api"
+										disabled={saving || busy}
+										spellcheck="false"
+									/>
+									<span class="hint">
+										Use <code>/api</code> beside <code>public/</code>. Use <code>/</code> for SSR —
+										that stops serving files from <code>public/</code>.
+									</span>
+								</label>
+								{#if !isRootPrefix}
+									<label class="wbr-field">
+										<span>Extra paths (comma-separated)</span>
+										<input
+											bind:value={extraPaths}
+											placeholder="/ws"
+											disabled={saving || busy}
+											spellcheck="false"
+										/>
+										<span class="hint">Additional path prefixes proxied to the same process.</span>
+									</label>
+								{/if}
+								<label class="toggle">
+									<input type="checkbox" bind:checked={websocket} disabled={saving || busy} />
+									<span>
+										<strong>WebSocket support</strong>
+										<small>Allow WebSocket upgrades through these paths. No Caddy editing needed.</small>
+									</span>
+								</label>
+								<button class="wbr-btn" type="submit" disabled={saving || busy}>
+									<Icon name="check" size={15} />
+									{saving ? 'Saving…' : 'Save settings'}
 								</button>
-							</div>
-							<FileDrop
-								bind:file={upload}
-								label={artifactKind === 'zip' ? 'Choose a zip' : 'Choose a binary'}
-								accept={artifactKind === 'zip' ? '.zip,application/zip' : undefined}
-								disabled={deploying || busy}
-							/>
-							<button class="wbr-btn" type="submit" disabled={deploying || busy || !upload}>
-								<Icon name="upload" size={15} />
-								{deploying ? 'Deploying…' : 'Deploy'}
-							</button>
-						</form>
-
-						<form class="settings" onsubmit={saveSettings}>
-							<h3>Proxy settings</h3>
-							<label class="wbr-field">
-								<span>Path prefix</span>
-								<input
-									bind:value={prefix}
-									placeholder="/api"
-									disabled={saving || busy}
-									spellcheck="false"
-								/>
-								<span class="hint">
-									Use <code>/</code> to proxy the whole host (typical for
-									<code>api.…</code> subdomains), or <code>/api</code> for path-based APIs.
-								</span>
-							</label>
-							<label class="wbr-field">
-								<span>Extra paths (comma-separated)</span>
-								<input
-									bind:value={extraPaths}
-									placeholder="/ws"
-									disabled={saving || busy}
-									spellcheck="false"
-								/>
-								<span class="hint">Additional path prefixes proxied to the same process.</span>
-							</label>
-							<label class="toggle">
-								<input type="checkbox" bind:checked={websocket} disabled={saving || busy} />
-								<span>
-									<strong>WebSocket support</strong>
-									<small>Allow WebSocket upgrades through these paths. No Caddy editing needed.</small>
-								</span>
-							</label>
-							<button class="wbr-btn" type="submit" disabled={saving || busy}>
-								<Icon name="check" size={15} />
-								{saving ? 'Saving…' : 'Save settings'}
-							</button>
-						</form>
-
-						{#if detailLogUnit}
-							<section class="logs-sec">
-								<h3>Logs</h3>
+							</form>
+						{:else if detailTab === 'logs' && detailLogUnit}
+							<section class="pane logs-pane">
 								{#if selected.unit}
 									<p class="svc-line">Service <code>{selected.unit}</code></p>
 								{/if}
@@ -655,49 +720,53 @@
 						{/if}
 					</div>
 				{/if}
-			{/if}
-		</Card>
-
-		<Card title="Connecting">
-			<ul class="tips">
-				<li>
-					Use <strong>Add API</strong> for the guided wizard: path → upload → entry → start with live
-					logs. You can go back to fix errors until the process stays up.
-				</li>
-				<li>
-					Each API has its own folder under <code>apis/</code>. Read <code>PORT</code> /
-					<code>HOST</code> from the environment — Webor injects them.
-				</li>
-				<li>
-					The Logs tab can show one API or <strong>All APIs</strong>. Files is <code>public/</code> only.
-				</li>
-			</ul>
-		</Card>
-	</div>
+			</div>
+		{/if}
+	</Card>
 {/if}
 
 <style>
-	.layout {
+	.card-hint {
+		margin: -0.35rem 0 1rem;
+		font-size: 0.82rem;
+		color: var(--muted);
+		line-height: 1.45;
+	}
+
+	.back-list {
+		margin-bottom: 0.75rem;
+	}
+
+	.split {
 		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 1fr);
+		grid-template-columns: 14rem minmax(0, 1fr);
 		gap: 1rem;
 		align-items: start;
 	}
 
-	.api-list {
-		list-style: none;
-		margin: 0 0 1rem;
-		padding: 0;
+	.rail {
 		display: grid;
-		gap: 0.35rem;
+		gap: 0.5rem;
+		align-content: start;
 	}
 
-	.api-row {
-		display: flex;
-		align-items: center;
-		gap: 0.65rem;
+	.add-path {
 		width: 100%;
-		padding: 0.55rem 0.65rem;
+		justify-content: center;
+	}
+
+	.path-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.3rem;
+	}
+
+	.path-row {
+		display: block;
+		width: 100%;
+		padding: 0.5rem 0.55rem;
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
 		background: transparent;
@@ -707,120 +776,152 @@
 		cursor: pointer;
 	}
 
-	.api-row:hover {
+	.path-row:hover {
 		background: var(--surface-2, var(--bg-elevated, var(--panel)));
 	}
 
-	.api-row.on {
+	.path-row.on {
 		border-color: var(--accent);
 		background: var(--accent-soft);
 	}
 
-	.api-meta {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 0.35rem;
+	.path-meta {
+		display: grid;
+		gap: 0.3rem;
 		min-width: 0;
 	}
 
-	.api-meta strong {
+	.path-meta strong {
 		font-family: var(--mono);
+		font-size: 0.9rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
 	}
 
 	.detail {
-		margin-top: 0.25rem;
+		min-width: 0;
 	}
 
-	.env-box {
-		margin-bottom: 1rem;
-		padding: 0.85rem 1rem;
-		border-radius: var(--radius);
-		background: var(--surface-2, var(--bg-elevated, var(--panel)));
-		border: 1px solid var(--border);
-	}
-
-	.env-box p {
-		margin: 0 0 0.55rem;
-		font-size: 0.88rem;
-		color: var(--muted);
-		line-height: 1.45;
-	}
-
-	.snippet {
-		margin: 0;
-		padding: 0.55rem 0.7rem;
-		border-radius: calc(var(--radius) - 2px);
-		background: var(--bg, #0f1115);
-		color: var(--text);
-		font-family: var(--mono);
-		font-size: 0.8rem;
-		overflow-x: auto;
-	}
-
-	.head {
+	.detail-head {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		flex-wrap: wrap;
 		gap: 0.65rem;
-		margin-bottom: 0.9rem;
+		margin-bottom: 0.85rem;
 	}
 
-	.ic {
-		display: grid;
-		place-items: center;
-		width: 2.2rem;
-		height: 2.2rem;
-		border-radius: 9px;
-		background: var(--accent-soft);
-		color: var(--accent);
-		flex-shrink: 0;
-	}
-
-	.api-row .ic {
-		width: 1.85rem;
-		height: 1.85rem;
-		border-radius: 7px;
-	}
-
-	.title {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 0.4rem;
+	.title-block {
 		flex: 1;
+		min-width: 0;
+		display: grid;
+		gap: 0.35rem;
 	}
 
-	.title strong {
+	.path-title {
+		margin: 0;
 		font-family: var(--mono);
+		font-size: 1.15rem;
+		font-weight: 700;
+	}
+
+	.meta-line {
+		margin: 0;
+		font-size: 0.82rem;
+		color: var(--muted);
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.meta-line a {
+		color: var(--accent);
+		text-decoration: none;
+		word-break: break-all;
+	}
+
+	.meta-line a:hover {
+		text-decoration: underline;
+	}
+
+	.meta-line .id {
+		user-select: all;
+	}
+
+	.sep {
+		opacity: 0.6;
 	}
 
 	.acts {
 		display: flex;
 		gap: 0.4rem;
+		flex-shrink: 0;
 	}
 
-	.runtime,
-	.settings,
-	.deploy {
+	.ssr-banner {
+		margin-bottom: 0.85rem;
+		padding: 0.75rem 0.85rem;
+		border-radius: var(--radius);
+		border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+		background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+		font-size: 0.86rem;
+		line-height: 1.45;
+	}
+
+	.ssr-banner p {
+		margin: 0;
+	}
+
+	.detail-tabs {
+		display: flex;
+		gap: 0.15rem;
+		border-bottom: 1px solid var(--border);
+		margin-bottom: 1rem;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.detail-tabs .tab {
+		padding: 0.55rem 0.75rem;
+		border: 0;
+		border-bottom: 2px solid transparent;
+		margin-bottom: -1px;
+		background: transparent;
+		color: var(--muted);
+		font: inherit;
+		font-size: 0.88rem;
+		font-weight: 700;
+		cursor: pointer;
+		white-space: nowrap;
+		border-radius: 6px 6px 0 0;
+	}
+
+	.detail-tabs .tab:hover {
+		color: var(--text);
+		background: var(--surface-3, var(--surface-2, var(--panel)));
+	}
+
+	.detail-tabs .tab.on {
+		color: var(--accent);
+		border-bottom-color: var(--accent);
+	}
+
+	.pane {
 		display: grid;
 		gap: 0.75rem;
-		margin-top: 1.25rem;
-		padding-top: 1.1rem;
-		border-top: 1px solid var(--border);
 	}
 
-	.runtime {
-		margin-top: 0.5rem;
-		padding-top: 0;
-		border-top: none;
-	}
-
-	.runtime h3,
-	.settings h3,
-	.deploy h3 {
+	.pane-hint {
 		margin: 0;
-		font-size: 0.95rem;
+		font-size: 0.86rem;
+		color: var(--muted);
+		line-height: 1.45;
 	}
 
 	.entry-row {
@@ -834,34 +935,14 @@
 		min-width: 0;
 	}
 
-	.deploy-hint {
-		margin: 0;
-		font-size: 0.86rem;
-		color: var(--muted);
-		line-height: 1.45;
-	}
-
-	.logs-sec {
-		margin-top: 1.25rem;
-		padding-top: 1.1rem;
-		border-top: 1px solid var(--border);
-		display: grid;
+	.logs-pane {
 		gap: 0.65rem;
-	}
-
-	.logs-sec h3 {
-		margin: 0;
-		font-size: 0.95rem;
 	}
 
 	.svc-line {
 		margin: 0;
 		font-size: 0.82rem;
 		color: var(--muted);
-	}
-
-	.back-list {
-		margin-bottom: 0.75rem;
 	}
 
 	.seg {
@@ -919,18 +1000,29 @@
 		font-weight: 400;
 	}
 
-	.tips {
-		margin: 0;
-		padding-left: 1.1rem;
-		display: grid;
-		gap: 0.5rem;
-		font-size: 0.88rem;
-		color: var(--muted);
-	}
-
-	@media (max-width: 1000px) {
-		.layout {
+	@media (max-width: 800px) {
+		.split {
 			grid-template-columns: 1fr;
+		}
+
+		.rail {
+			border-bottom: 1px solid var(--border);
+			padding-bottom: 0.75rem;
+		}
+
+		.path-list {
+			display: flex;
+			gap: 0.35rem;
+			overflow-x: auto;
+			scrollbar-width: thin;
+		}
+
+		.path-list li {
+			flex: 0 0 auto;
+		}
+
+		.path-row {
+			min-width: 8.5rem;
 		}
 	}
 </style>

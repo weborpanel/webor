@@ -38,11 +38,15 @@
 	let prefix = $state('/api');
 	let extraPaths = $state('');
 	let websocket = $state(true);
+	let rootAck = $state(false);
 
 	// Step 2
 	let artifactKind = $state<ArtifactKind>('zip');
 	let upload = $state<File | null>(null);
 	let uploaded = $state(false);
+	let skippedUpload = $state(false);
+
+	let isRootPrefix = $derived(prefix.trim() === '/');
 
 	// Step 3
 	let runtimeMode = $state<RuntimeMode>('node');
@@ -215,8 +219,24 @@
 		}
 	}
 
+	async function skipUploadForCI() {
+		skippedUpload = true;
+		uploaded = true;
+		if (runtimeMode === 'binary') {
+			entry = './server';
+		} else {
+			entry = 'server.js';
+		}
+		toasts.success('Skipped upload — deploy later via CI (kind: api)');
+		step = 2;
+	}
+
 	async function next() {
 		if (step === 0) {
+			if (isRootPrefix && !rootAck) {
+				toasts.error('Confirm that public/ will not be served');
+				return;
+			}
 			if (!backendId) {
 				const ok = await createBackend();
 				if (!ok) return;
@@ -297,11 +317,24 @@
 			<label class="wbr-field">
 				<span>Path prefix</span>
 				<input bind:value={prefix} placeholder="/api" disabled={busy} spellcheck="false" />
-				<span class="hint">Use <code>/</code> for the whole host, or <code>/api</code>, <code>/ssr</code>, etc.</span>
+				<span class="hint">Use <code>/</code> for the whole host (SSR), or <code>/api</code>, <code>/webhook</code>, etc.</span>
 			</label>
+			{#if isRootPrefix}
+				<div class="root-warn" role="alert">
+					<p>
+						This process will handle <strong>all</strong> requests for this hostname. Files under
+						<code>public/</code> will <strong>not</strong> be served until you remove or change this path.
+						For a SPA plus API, use <code>/api</code> instead.
+					</p>
+					<label class="ack">
+						<input type="checkbox" bind:checked={rootAck} disabled={busy} />
+						<span>I understand public/ will not be served</span>
+					</label>
+				</div>
+			{/if}
 			<label class="wbr-field">
 				<span>Extra paths (optional)</span>
-				<input bind:value={extraPaths} placeholder="/ws" disabled={busy} spellcheck="false" />
+				<input bind:value={extraPaths} placeholder="/ws" disabled={busy || isRootPrefix} spellcheck="false" />
 			</label>
 			<label class="toggle">
 				<input type="checkbox" bind:checked={websocket} disabled={busy} />
@@ -316,7 +349,8 @@
 			<h3>Upload</h3>
 			<p class="hint">
 				Zip extracts into <code>{backend?.dir || 'apis/…'}/</code>. Binary installs as
-				<code>{backend?.dir || 'apis/…'}/server</code>.
+				<code>{backend?.dir || 'apis/…'}/server</code>. Or skip and ship with GitHub Actions
+				(<code>kind: api</code>).
 			</p>
 			{#if unitName}
 				<p class="svc">Service: <code>{unitName}</code></p>
@@ -329,6 +363,7 @@
 					onclick={() => {
 						artifactKind = 'zip';
 						uploaded = false;
+						skippedUpload = false;
 					}}
 				>
 					Zip
@@ -340,6 +375,7 @@
 					onclick={() => {
 						artifactKind = 'binary';
 						uploaded = false;
+						skippedUpload = false;
 					}}
 				>
 					Binary
@@ -350,11 +386,17 @@
 				label={artifactKind === 'zip' ? 'Choose a zip' : 'Choose a binary'}
 				accept={artifactKind === 'zip' ? '.zip,application/zip' : undefined}
 				disabled={busy}
-				onselect={() => (uploaded = false)}
+				onselect={() => {
+					uploaded = false;
+					skippedUpload = false;
+				}}
 			/>
-			{#if uploaded}
+			{#if uploaded && !skippedUpload}
 				<p class="ok">Upload complete — continue to pick the entry file.</p>
 			{/if}
+			<button type="button" class="wbr-btn wbr-btn-ghost sm" disabled={busy} onclick={() => void skipUploadForCI()}>
+				Skip — I'll use CI
+			</button>
 		</div>
 	{:else if step === 2}
 		<div class="pane">
@@ -462,7 +504,12 @@
 		{/if}
 		<div class="spacer"></div>
 		{#if step < 3}
-			<button type="button" class="wbr-btn" disabled={busy} onclick={() => void next()}>
+			<button
+				type="button"
+				class="wbr-btn"
+				disabled={busy || (step === 0 && isRootPrefix && !rootAck)}
+				onclick={() => void next()}
+			>
 				{busy ? 'Working…' : 'Next'}
 				<Icon name="chevronRight" size={14} />
 			</button>
@@ -610,5 +657,25 @@
 
 	.spacer {
 		flex: 1;
+	}
+
+	.root-warn {
+		padding: 0.75rem 0.85rem;
+		border-radius: var(--radius);
+		border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+		background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+		font-size: 0.86rem;
+		line-height: 1.45;
+	}
+
+	.root-warn p {
+		margin: 0 0 0.65rem;
+	}
+
+	.ack {
+		display: flex;
+		gap: 0.5rem;
+		align-items: flex-start;
+		cursor: pointer;
 	}
 </style>

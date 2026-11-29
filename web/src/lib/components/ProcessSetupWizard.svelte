@@ -1,14 +1,13 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import FileDrop from './FileDrop.svelte';
 	import EntryPicker from './EntryPicker.svelte';
 	import ApiLogPanel from './ApiLogPanel.svelte';
+	import SiteUploadModal from './SiteUploadModal.svelte';
 	import { getSite } from '#lib/site/context.svelte.ts';
 	import { request, errorMessage } from '#lib/api.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 
 	type RuntimeMode = 'binary' | 'node' | 'custom';
-	type ArtifactKind = 'zip' | 'binary';
 	type ProcessInfo = {
 		name?: string;
 		exec?: string;
@@ -34,8 +33,7 @@
 	let proc = $state.raw<ProcessInfo | null>(null);
 
 	let jobName = $state('');
-	let artifactKind = $state<ArtifactKind>('zip');
-	let upload = $state<File | null>(null);
+	let uploadOpen = $state(false);
 	let uploaded = $state(false);
 
 	let runtimeMode = $state<RuntimeMode>('node');
@@ -68,7 +66,14 @@
 	function inferRuntimeFromEntry(path: string) {
 		if (/\.(js|mjs|cjs)$/i.test(path) && runtimeMode === 'binary') {
 			runtimeMode = 'node';
-			artifactKind = 'zip';
+		}
+	}
+
+	function onUploadDone() {
+		uploaded = true;
+		if (runtimeMode === 'binary') {
+			runtimeMode = 'node';
+			entry = 'server.js';
 		}
 	}
 
@@ -91,42 +96,6 @@
 			proc = r.data.process ?? { name };
 			entry = isNode ? 'server.js' : './server';
 			logUnit = `job:${proc.name}`;
-			return true;
-		} catch (e) {
-			toasts.error(errorMessage(e));
-			return false;
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function doUpload() {
-		if (!jobId || !upload) {
-			toasts.error('Choose a file to upload');
-			return false;
-		}
-		busy = true;
-		try {
-			const fd = new FormData();
-			fd.set('file', upload);
-			const url =
-				artifactKind === 'zip'
-					? site.path(`/processes/${encodeURIComponent(jobId)}/deploy-zip`)
-					: site.path(`/processes/${encodeURIComponent(jobId)}/deploy`);
-			const r = await request(url, { method: 'POST', body: fd });
-			if (!r.ok) {
-				toasts.error(r.data.error || 'Upload failed');
-				return false;
-			}
-			uploaded = true;
-			if (artifactKind === 'binary') {
-				runtimeMode = 'binary';
-				entry = './server';
-			} else if (runtimeMode === 'binary') {
-				runtimeMode = 'node';
-				entry = 'server.js';
-			}
-			toasts.success(artifactKind === 'zip' ? 'Zip extracted' : 'Binary uploaded');
 			return true;
 		} catch (e) {
 			toasts.error(errorMessage(e));
@@ -199,9 +168,6 @@
 			return;
 		}
 		if (step === 1) {
-			if (upload && !uploaded) {
-				if (!(await doUpload())) return;
-			}
 			step = 2;
 			return;
 		}
@@ -250,35 +216,21 @@
 		<div class="pane">
 			<h3>Upload</h3>
 			<p class="hint">
-				Optional — zip extracts into <code>{proc?.dir || 'processes/…'}/</code>. Or skip and set an existing path.
+				Optional — upload or extract into <code>{proc?.dir || 'processes/…'}/</code>. Or skip and set an existing path.
 			</p>
-			<div class="seg" role="group" aria-label="Artifact type">
-				<button
-					type="button"
-					class={['seg-btn', artifactKind === 'zip' && 'on']}
-					disabled={busy}
-					onclick={() => {
-						artifactKind = 'zip';
-						uploaded = false;
-					}}>Zip</button
-				>
-				<button
-					type="button"
-					class={['seg-btn', artifactKind === 'binary' && 'on']}
-					disabled={busy}
-					onclick={() => {
-						artifactKind = 'binary';
-						uploaded = false;
-					}}>Binary</button
-				>
-			</div>
-			<FileDrop
-				bind:file={upload}
-				label={artifactKind === 'zip' ? 'Choose a zip' : 'Choose a binary'}
-				accept={artifactKind === 'zip' ? '.zip,application/zip' : undefined}
-				disabled={busy}
-				onselect={() => (uploaded = false)}
-			/>
+			{#if jobId}
+				<button type="button" class="wbr-btn" disabled={busy} onclick={() => (uploadOpen = true)}>
+					<Icon name="upload" size={15} />
+					{uploaded ? 'Upload again' : 'Upload files'}
+				</button>
+				<SiteUploadModal
+					bind:open={uploadOpen}
+					siteName={site.name}
+					tree="processes"
+					dest={jobId}
+					ondone={onUploadDone}
+				/>
+			{/if}
 			{#if uploaded}
 				<p class="ok">Upload complete.</p>
 			{/if}
@@ -446,22 +398,6 @@
 		margin: 0;
 		color: var(--wbr-success, #16a34a);
 		font-size: 0.9rem;
-	}
-	.seg {
-		display: inline-flex;
-		gap: 0.25rem;
-	}
-	.seg-btn {
-		border: 1px solid var(--wbr-border, #ccc);
-		background: transparent;
-		padding: 0.35rem 0.75rem;
-		border-radius: 6px;
-		cursor: pointer;
-	}
-	.seg-btn.on {
-		background: var(--wbr-accent, #2563eb);
-		border-color: transparent;
-		color: #fff;
 	}
 	.exec-preview {
 		margin: 0;

@@ -268,21 +268,19 @@ func (s *Server) handleAddSite(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 400, "invalid json")
 		return
 	}
-	if body.Type == "" {
-		body.Type = config.SiteTypeStatic
+	// New sites are always static (decision 0013). Add serving paths for APIs/SSR.
+	if body.Type != "" && body.Type != config.SiteTypeStatic {
+		s.writeErr(w, 400, "new sites are always static; add a serving path for APIs or SSR")
+		return
 	}
+	body.Type = config.SiteTypeStatic
 	site := config.Site{
 		Name: body.Name,
-		Type: body.Type,
+		Type: config.SiteTypeStatic,
 		Root: "public",
 		Limits: config.Limits{
 			DiskQuota: config.DefaultDiskQuota,
 		},
-	}
-	if body.Type == config.SiteTypeApp {
-		site.Root = ""
-		site.Exec = "./bin/server"
-		site.SocketActivation = true
 	}
 
 	sitesMu.Lock()

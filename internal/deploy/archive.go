@@ -12,7 +12,8 @@ import (
 
 // Archive bomb / size limits for extract.
 const (
-	MaxArchiveEntries      = 10_000
+	// Node/pnpm app trees often exceed 10k entries (symlinks included).
+	MaxArchiveEntries      = 50_000
 	MaxArchiveUncompressed = 500 * 1024 * 1024 // 500 MiB
 )
 
@@ -161,12 +162,42 @@ func extractTarReader(tr *tar.Reader, destDir string) error {
 			if closeErr != nil {
 				return closeErr
 			}
-		case tar.TypeSymlink, tar.TypeLink:
-			return fmt.Errorf("tar symlinks/hardlinks are not allowed: %q", hdr.Name)
+		case tar.TypeSymlink:
+			if err := writeTarSymlink(hdr.Name, hdr.Linkname, target, destDir, destClean); err != nil {
+				return err
+			}
+		case tar.TypeLink:
+			// Hardlinks can alias unexpected inodes; reject rather than invent copies.
+			return fmt.Errorf("tar hardlinks are not allowed: %q", hdr.Name)
 		default:
 			// Skip other types (char devices, etc.).
 			continue
 		}
+	}
+	return nil
+}
+
+// writeTarSymlink creates a relative symlink under destDir. Absolute targets and
+// links that resolve outside destDir are rejected (zip-slip style).
+func writeTarSymlink(entryName, linkName, linkPath, destDir, destClean string) error {
+	linkName = strings.TrimSpace(linkName)
+	if linkName == "" {
+		return fmt.Errorf("empty symlink target: %q", entryName)
+	}
+	if filepath.IsAbs(linkName) || strings.Contains(linkName, ":") {
+		return fmt.Errorf("absolute symlink not allowed: %q -> %q", entryName, linkName)
+	}
+	resolved := filepath.Clean(filepath.Join(filepath.Dir(linkPath), linkName))
+	if !strings.HasPrefix(resolved+string(filepath.Separator), destClean) &&
+		resolved != filepath.Clean(destDir) {
+		return fmt.Errorf("symlink escapes destination: %q -> %q", entryName, linkName)
+	}
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+		return err
+	}
+	_ = os.Remove(linkPath) // replace existing file/symlink at this path
+	if err := os.Symlink(linkName, linkPath); err != nil {
+		return fmt.Errorf("symlink %q: %w", entryName, err)
 	}
 	return nil
 }

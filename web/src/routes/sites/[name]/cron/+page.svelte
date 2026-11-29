@@ -168,9 +168,14 @@
 			<h2>Crons</h2>
 			<p>Foreground one-shots (seed, migrate) and optional schedules. Run once and watch logs.</p>
 		</div>
-		<button type="button" class="wbr-btn" disabled={busy} onclick={() => (showAdd = true)}>
-			<Icon name="plus" size={15} /> Add cron
-		</button>
+		<div class="head-actions">
+			<a class="wbr-btn wbr-btn-ghost" href={site.href('/files?tree=crons')}>
+				<Icon name="file" size={15} /> Open folder
+			</a>
+			<button type="button" class="wbr-btn" disabled={busy} onclick={() => (showAdd = true)}>
+				<Icon name="plus" size={15} /> Add cron
+			</button>
+		</div>
 	</div>
 
 	{#if loading}
@@ -232,6 +237,14 @@
 								</button>
 							{/if}
 						{/if}
+						{#if selectedItem.name}
+							<a
+								class="wbr-btn wbr-btn-ghost"
+								href={site.href(`/files?tree=crons&path=${encodeURIComponent(selectedItem.name)}`)}
+							>
+								<Icon name="file" size={14} /> Open in Files
+							</a>
+						{/if}
 						<button type="button" class="wbr-btn wbr-btn-ghost" disabled={busy} onclick={() => selectedItem?.name && void remove(selectedItem.name)}>
 							<Icon name="trash" size={14} /> Delete
 						</button>
@@ -271,6 +284,12 @@
 		margin: 0;
 		opacity: 0.75;
 		font-size: 0.9rem;
+	}
+	.head-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
 	}
 	.err {
 		color: var(--wbr-danger, #dc2626);

@@ -8,14 +8,17 @@ export function siteSections(name: string, type?: string): SiteSection[] {
 	const isApp = type === 'app';
 	const sections: SiteSection[] = [
 		{ key: 'overview', href: base, label: 'Overview', icon: 'dashboard', exact: true },
-		{ key: 'metrics', href: `${base}/metrics`, label: 'Metrics', icon: 'chart' }
+		{ key: 'metrics', href: `${base}/metrics`, label: 'Metrics', icon: 'chart' },
+		{ key: 'files', href: `${base}/files`, label: 'Files', icon: 'file' }
 	];
-	if (isApp) {
-		sections.push({ key: 'deploy', href: `${base}/deploy`, label: 'Deploy', icon: 'rocket' });
-	}
-	sections.push({ key: 'files', href: `${base}/files`, label: 'Files', icon: 'file' });
+	// Serving paths for static sites. Legacy type=app keeps /deploy as a deep link only (no tab).
 	if (!isApp) {
-		sections.push({ key: 'api', href: `${base}/api`, label: 'API', icon: 'server' });
+		sections.push({
+			key: 'api',
+			href: `${base}/api`,
+			label: 'Serving paths',
+			icon: 'server'
+		});
 	}
 	sections.push(
 		{ key: 'cron', href: `${base}/cron`, label: 'Crons', icon: 'clock' },
@@ -39,4 +42,9 @@ export function siteFromPath(pathname: string): string {
 	} catch {
 		return m[1];
 	}
+}
+
+/** localStorage key for dismissing the post-create setup wizard. */
+export function setupDoneKey(siteName: string): string {
+	return `webor.setup.${siteName.toLowerCase()}`;
 }

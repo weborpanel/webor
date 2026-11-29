@@ -135,9 +135,14 @@
 			<h2>Processes</h2>
 			<p>Background services (queues, workers). Start stays up until you Stop.</p>
 		</div>
-		<button type="button" class="wbr-btn" disabled={busy} onclick={() => (showAdd = true)}>
-			<Icon name="plus" size={15} /> Add process
-		</button>
+		<div class="head-actions">
+			<a class="wbr-btn wbr-btn-ghost" href={site.href('/files?tree=processes')}>
+				<Icon name="file" size={15} /> Open folder
+			</a>
+			<button type="button" class="wbr-btn" disabled={busy} onclick={() => (showAdd = true)}>
+				<Icon name="plus" size={15} /> Add process
+			</button>
+		</div>
 	</div>
 
 	{#if loading}
@@ -197,6 +202,14 @@
 								<Icon name="play" size={14} /> Start
 							</button>
 						{/if}
+						{#if selectedItem.name}
+							<a
+								class="wbr-btn wbr-btn-ghost"
+								href={site.href(`/files?tree=processes&path=${encodeURIComponent(selectedItem.name)}`)}
+							>
+								<Icon name="file" size={14} /> Open in Files
+							</a>
+						{/if}
 						<button type="button" class="wbr-btn wbr-btn-ghost" disabled={busy} onclick={() => selectedItem?.name && void remove(selectedItem.name)}>
 							<Icon name="trash" size={14} /> Delete
 						</button>
@@ -227,6 +240,12 @@
 		margin: 0;
 		opacity: 0.75;
 		font-size: 0.9rem;
+	}
+	.head-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
 	}
 	.err {
 		color: var(--wbr-danger, #dc2626);

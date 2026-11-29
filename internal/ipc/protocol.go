@@ -18,6 +18,7 @@ const (
 	OpListPublicDir          = "ListPublicDir"
 	OpMkdirPublic            = "MkdirPublic"
 	OpRenamePublic           = "RenamePublic"
+	OpCopyPublic             = "CopyPublic"
 	OpDeletePublicPath       = "DeletePublicPath"
 	OpReadPublicFile         = "ReadPublicFile"
 	OpExtractPublicArchive   = "ExtractPublicArchive"
@@ -132,51 +133,72 @@ type DeleteSiteUserArgs struct {
 	StateDir       string            `json:"state_dir,omitempty"`
 }
 
-// WritePublicFileArgs writes a file under /srv/sites/<domain>/public/.
+// WritePublicFileArgs writes a file under an allowlisted site tree (default public).
+// Prefer ContentBase64 for binary-safe transport (JSON strings corrupt non-UTF-8).
+// Content remains for backward-compatible UTF-8 text only.
 type WritePublicFileArgs struct {
-	Domain  string `json:"domain"`
-	Path    string `json:"path"` // relative path under public/, e.g. index.html
-	Content string `json:"content"`
+	Domain        string `json:"domain"`
+	Tree          string `json:"tree,omitempty"` // public|crons|processes|logs; empty = public
+	Path          string `json:"path"`           // relative under tree root
+	Content       string `json:"content,omitempty"`
+	ContentBase64 string `json:"content_base64,omitempty"`
 }
 
-// ListPublicDirArgs lists one directory under public/ (Path empty = root).
+// ListPublicDirArgs lists one directory under an allowlisted tree (Path empty = root).
 type ListPublicDirArgs struct {
 	Domain string `json:"domain"`
+	Tree   string `json:"tree,omitempty"`
 	Path   string `json:"path"`
 }
 
-// MkdirPublicArgs creates a directory under public/.
+// MkdirPublicArgs creates a directory under an allowlisted tree.
 type MkdirPublicArgs struct {
 	Domain string `json:"domain"`
+	Tree   string `json:"tree,omitempty"`
 	Path   string `json:"path"`
 }
 
-// RenamePublicArgs renames within public/.
+// RenamePublicArgs renames within one allowlisted tree.
 type RenamePublicArgs struct {
 	Domain string `json:"domain"`
+	Tree   string `json:"tree,omitempty"`
 	From   string `json:"from"`
 	To     string `json:"to"`
 }
 
-// DeletePublicPathArgs deletes a file or directory under public/.
+// CopyPublicArgs copies a file or directory within one allowlisted tree.
+type CopyPublicArgs struct {
+	Domain string `json:"domain"`
+	Tree   string `json:"tree,omitempty"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+}
+
+// DeletePublicPathArgs deletes a file or directory under an allowlisted tree.
 type DeletePublicPathArgs struct {
 	Domain    string `json:"domain"`
+	Tree      string `json:"tree,omitempty"`
 	Path      string `json:"path"`
 	Recursive bool   `json:"recursive"`
 }
 
-// ReadPublicFileArgs reads a file under public/ (base64 in response Message JSON).
+// ReadPublicFileArgs reads a file under an allowlisted tree (base64 in response Message JSON).
 type ReadPublicFileArgs struct {
 	Domain string `json:"domain"`
+	Tree   string `json:"tree,omitempty"`
 	Path   string `json:"path"`
 }
 
-// ExtractPublicArchiveArgs extracts a staged archive into dest under public/.
+// ExtractPublicArchiveArgs extracts a staged archive into dest under an allowlisted tree.
+// ArchivePath is absolute under tmp/uploads/tree. Path is relative under the tree
+// (resolved by the helper when ArchivePath is empty).
 type ExtractPublicArchiveArgs struct {
 	Domain      string `json:"domain"`
-	ArchivePath string `json:"archive_path"`
-	Dest        string `json:"dest"`   // relative under public/, empty = root
-	Format      string `json:"format"` // zip|tar|tar.gz; empty = detect
+	Tree        string `json:"tree,omitempty"`
+	ArchivePath string `json:"archive_path,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Dest        string `json:"dest"`
+	Format      string `json:"format"`
 }
 
 // DeployStaticZipArgs extracts a zip into the site's public/ directory.

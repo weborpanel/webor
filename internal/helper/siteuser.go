@@ -90,27 +90,7 @@ func (o *Ops) CreateSiteUser(domain string) error {
 
 // WritePublicFile writes a file under the site's public/ document root.
 func (o *Ops) WritePublicFile(domain, relPath string, data []byte) error {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	full, err := sites.ResolvePublicPath(domain, relPath)
-	if err != nil {
-		return err
-	}
-	if err := sites.EnsurePublicDir(domain); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return err
-	}
-	tmp := full + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, full); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	_ = os.Chmod(full, 0o644) // resist restrictive process umask
-	return nil
+	return o.WriteTreeFile(domain, sites.TreePublic, relPath, data)
 }
 
 // DeleteSiteUser removes the per-site Linux user. When deleteData is true the

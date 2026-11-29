@@ -79,11 +79,7 @@
 			<a class="wbr-btn wbr-btn-ghost" href={visitUrl} target="_blank" rel="noopener noreferrer">
 				<Icon name="external" size={15} /> Visit
 			</a>
-			{#if site.isApp}
-				<a class="wbr-btn" href={site.href('/deploy')}><Icon name="rocket" size={15} /> Deploy</a>
-			{:else}
-				<a class="wbr-btn" href={site.href('/files')}><Icon name="upload" size={15} /> Upload</a>
-			{/if}
+			<a class="wbr-btn" href={site.href('/files')}><Icon name="upload" size={15} /> Upload</a>
 		</div>
 	</header>
 

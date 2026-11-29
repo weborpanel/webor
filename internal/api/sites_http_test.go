@@ -72,6 +72,55 @@ func TestSitesCRUD(t *testing.T) {
 	}
 }
 
+func TestAddSiteRejectsAppType(t *testing.T) {
+	dir := t.TempDir()
+	db, err := config.OpenDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	acct := &auth.Account{DB: db}
+	tok, _, err := acct.EnsureSetupToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acct.CompleteSetup(tok, "admin@example.com", "correct-horse"); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := acct.CreateSession("127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(dir, "config.yaml")
+	srv := &api.Server{Account: acct, ConfigPath: cfgPath}
+	mux := http.NewServeMux()
+	srv.MountSites(mux)
+
+	req := httptest.NewRequest("POST", "/api/sites", bytes.NewBufferString(`{"name":"app.reject.test","type":"app"}`))
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: sess})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 400 {
+		t.Fatalf("expected 400 for type=app, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest("POST", "/api/sites", bytes.NewBufferString(`{"name":"plain.reject.test"}`))
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: sess})
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("add without type: %d %s", rec.Code, rec.Body.String())
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Sites) != 1 || cfg.Sites[0].Type != config.SiteTypeStatic {
+		t.Fatalf("want one static site, got %+v", cfg.Sites)
+	}
+}
+
 func TestDeleteParentRemovesChildren(t *testing.T) {
 	dir := t.TempDir()
 	db, err := config.OpenDB(dir)

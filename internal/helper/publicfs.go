@@ -1,14 +1,10 @@
 package helper
 
 import (
-	"encoding/base64"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"github.com/weborpanel/webor/internal/deploy"
 	"github.com/weborpanel/webor/internal/sites"
 )
 
@@ -25,222 +21,108 @@ const maxPublicReadBytes = 32 * 1024 * 1024
 
 // ListPublicDir lists a directory under the site public root (rel "" = root).
 func (o *Ops) ListPublicDir(domain, rel string) ([]PublicFSEntry, error) {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	if err := sites.EnsurePublicDir(domain); err != nil {
-		return nil, err
-	}
-	dir, err := sites.ResolvePublicRel(domain, rel)
-	if err != nil {
-		return nil, err
-	}
-	st, err := os.Stat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !st.IsDir() {
-		return nil, fmt.Errorf("not a directory")
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]PublicFSEntry, 0, len(entries))
-	for _, e := range entries {
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		typ := "file"
-		if e.IsDir() {
-			typ = "dir"
-		}
-		out = append(out, PublicFSEntry{
-			Name:  e.Name(),
-			Type:  typ,
-			Size:  info.Size(),
-			Mtime: info.ModTime().Unix(),
-			Mode:  info.Mode().Perm().String(),
-		})
-	}
-	return out, nil
+	return o.ListTreeDir(domain, sites.TreePublic, rel)
 }
 
 // MkdirPublic creates a directory under public/.
 func (o *Ops) MkdirPublic(domain, rel string) error {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	full, err := sites.ResolvePublicPath(domain, rel)
-	if err != nil {
-		return err
-	}
-	if err := sites.EnsurePublicDir(domain); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(full, 0o755); err != nil {
-		return err
-	}
-	return os.Chmod(full, 0o755)
+	return o.MkdirTree(domain, sites.TreePublic, rel)
 }
 
 // RenamePublic renames/moves within public/.
 func (o *Ops) RenamePublic(domain, from, to string) error {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	src, err := sites.ResolvePublicPath(domain, from)
-	if err != nil {
-		return fmt.Errorf("from: %w", err)
-	}
-	dst, err := sites.ResolvePublicPath(domain, to)
-	if err != nil {
-		return fmt.Errorf("to: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	return os.Rename(src, dst)
+	return o.RenameTree(domain, sites.TreePublic, from, to)
 }
 
 // DeletePublicPath removes a file or directory under public/.
 func (o *Ops) DeletePublicPath(domain, rel string, recursive bool) error {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	full, err := sites.ResolvePublicPath(domain, rel)
-	if err != nil {
-		return err
-	}
-	root := filepath.Clean(sites.Public(domain))
-	if filepath.Clean(full) == root {
-		return fmt.Errorf("cannot delete public root")
-	}
-	st, err := os.Lstat(full)
-	if err != nil {
-		return err
-	}
-	if st.IsDir() {
-		if recursive {
-			return os.RemoveAll(full)
-		}
-		return os.Remove(full) // fails if non-empty
-	}
-	return os.Remove(full)
+	return o.DeleteTreePath(domain, sites.TreePublic, rel, recursive)
 }
 
 // ReadPublicFile returns file bytes (capped) under public/.
 func (o *Ops) ReadPublicFile(domain, rel string) (name string, data []byte, err error) {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	full, err := sites.ResolvePublicPath(domain, rel)
-	if err != nil {
-		return "", nil, err
-	}
-	st, err := os.Stat(full)
-	if err != nil {
-		return "", nil, err
-	}
-	if st.IsDir() {
-		return "", nil, fmt.Errorf("is a directory")
-	}
-	if st.Size() > maxPublicReadBytes {
-		return "", nil, fmt.Errorf("file exceeds %d bytes", maxPublicReadBytes)
-	}
-	data, err = os.ReadFile(full)
-	if err != nil {
-		return "", nil, err
-	}
-	return filepath.Base(full), data, nil
+	return o.ReadTreeFile(domain, sites.TreePublic, rel)
 }
 
 // ReadPublicFileBase64 is ReadPublicFile encoded for IPC Message transport.
 func (o *Ops) ReadPublicFileBase64(domain, rel string) (name string, b64 string, size int, err error) {
-	name, data, err := o.ReadPublicFile(domain, rel)
-	if err != nil {
-		return "", "", 0, err
-	}
-	return name, base64.StdEncoding.EncodeToString(data), len(data), nil
+	return o.ReadTreeFileBase64(domain, sites.TreePublic, rel)
 }
 
 // ExtractPublicArchive extracts a staged archive into destRel under public/.
-// archivePath must be under site tmp or /var/lib/webor/uploads/<domain>/.
 func (o *Ops) ExtractPublicArchive(domain, archivePath, destRel, format string) (string, error) {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	if err := validateArchivePath(domain, archivePath); err != nil {
-		return "", err
-	}
-	if format == "" {
-		format = deploy.DetectArchiveFormat(archivePath)
-	}
-	if format == "" {
-		return "", fmt.Errorf("could not detect archive format")
-	}
-	if err := sites.EnsurePublicDir(domain); err != nil {
-		return "", err
-	}
-	dest, err := sites.ResolvePublicRel(domain, destRel)
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return "", err
-	}
-	st, err := os.Stat(dest)
-	if err != nil {
-		return "", err
-	}
-	if !st.IsDir() {
-		return "", fmt.Errorf("extract destination is not a directory")
-	}
-	pubRoot := filepath.Clean(sites.Public(domain))
-	flatten := filepath.Clean(dest) == pubRoot
-	if err := deploy.ExtractArchive(archivePath, dest, format, deploy.ExtractOptions{
-		FlattenSingleTopDir: flatten,
-	}); err != nil {
-		return "", err
-	}
-	return dest, nil
+	return o.ExtractTreeArchive(domain, sites.TreePublic, archivePath, destRel, format)
 }
 
-func validateArchivePath(domain, archivePath string) error {
-	clean := filepath.Clean(archivePath)
-	if !filepath.IsAbs(clean) {
-		return fmt.Errorf("archive_path must be absolute")
+// ExtractPublicArchiveRel extracts an archive that already lives under public/.
+func (o *Ops) ExtractPublicArchiveRel(domain, path, destRel, format string) (string, error) {
+	return o.ExtractTreeArchiveRel(domain, sites.TreePublic, path, destRel, format)
+}
+
+// CopyPublic copies a file or directory within public/. Destination must not exist.
+func (o *Ops) CopyPublic(domain, from, to string) error {
+	return o.CopyTree(domain, sites.TreePublic, from, to)
+}
+
+func copyPublicFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
 	}
-	allowed := []string{
-		sites.Tmp(domain) + string(filepath.Separator),
-		filepath.Join("/var/lib/webor/uploads", domain) + string(filepath.Separator),
+	defer in.Close()
+	tmp := dst + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode.Perm())
+	if err != nil {
+		return err
 	}
-	ok := false
-	for _, prefix := range allowed {
-		if strings.HasPrefix(clean, prefix) {
-			ok = true
-			break
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmp)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmp)
+		return closeErr
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Chmod(dst, mode.Perm())
+	return nil
+}
+
+func copyPublicDir(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	_ = os.Chmod(dst, 0o755)
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from := filepath.Join(src, e.Name())
+		to := filepath.Join(dst, e.Name())
+		info, err := e.Info()
+		if err != nil {
+			return err
 		}
-	}
-	if !ok {
-		return fmt.Errorf("archive_path %q not under allowed upload directories", clean)
-	}
-	format := deploy.DetectArchiveFormat(clean)
-	if format == "" {
-		return fmt.Errorf("archive_path must be .zip, .tar, .tar.gz or .tgz")
+		if e.IsDir() {
+			if err := copyPublicDir(from, to); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := copyPublicFile(from, to, info.Mode()); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // WritePublicFileUnder writes data to a relative path that may include directories.
 func (o *Ops) WritePublicFileUnder(domain, dirRel, fileName string, r io.Reader, maxBytes int64) (string, error) {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	fileName = filepath.Base(strings.TrimSpace(fileName))
-	if fileName == "" || fileName == "." || fileName == ".." {
-		return "", fmt.Errorf("file name is required")
-	}
-	rel := fileName
-	if strings.TrimSpace(dirRel) != "" && dirRel != "." {
-		rel = filepath.ToSlash(filepath.Join(dirRel, fileName))
-	}
-	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
-	if err != nil {
-		return "", err
-	}
-	if int64(len(data)) > maxBytes {
-		return "", fmt.Errorf("file exceeds %d bytes", maxBytes)
-	}
-	if err := o.WritePublicFile(domain, rel, data); err != nil {
-		return "", err
-	}
-	return rel, nil
+	return o.WriteTreeFileUnder(domain, sites.TreePublic, dirRel, fileName, r, maxBytes)
 }

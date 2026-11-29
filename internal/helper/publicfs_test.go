@@ -122,3 +122,79 @@ func TestExtractPublicArchiveIntoSubdir(t *testing.T) {
 		t.Fatalf("body=%q err=%v", body, err)
 	}
 }
+
+func TestExtractPublicArchiveRel(t *testing.T) {
+	prev := sites.RootDir
+	sites.RootDir = t.TempDir()
+	t.Cleanup(func() { sites.RootDir = prev })
+
+	domain := "ziprel.example"
+	seedPublic(t, domain)
+	ops := helper.DefaultOps()
+	if err := ops.MkdirPublic(domain, "out"); err != nil {
+		t.Fatal(err)
+	}
+	zp := filepath.Join(sites.Public(domain), "site.zip")
+	f, err := os.Create(zp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	fw, _ := zw.Create("hello.txt")
+	_, _ = fw.Write([]byte("hi"))
+	_ = zw.Close()
+	_ = f.Close()
+
+	if _, err := ops.ExtractPublicArchiveRel(domain, "site.zip", "out", "zip"); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(sites.Public(domain), "out", "hello.txt"))
+	if err != nil || string(body) != "hi" {
+		t.Fatalf("body=%q err=%v", body, err)
+	}
+	if _, err := ops.ExtractPublicArchiveRel(domain, "../data/x.zip", "out", "zip"); err == nil {
+		t.Fatal("expected escape to fail")
+	}
+}
+
+func TestCopyPublicFileAndDir(t *testing.T) {
+	prev := sites.RootDir
+	sites.RootDir = t.TempDir()
+	t.Cleanup(func() { sites.RootDir = prev })
+
+	domain := "copy.example"
+	seedPublic(t, domain)
+	ops := helper.DefaultOps()
+	if err := ops.MkdirPublic(domain, "src"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.WritePublicFile(domain, "src/a.txt", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.MkdirPublic(domain, "src/nested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.WritePublicFile(domain, "src/nested/b.txt", []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.CopyPublic(domain, "src/a.txt", "a-copy.txt"); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(sites.Public(domain), "a-copy.txt"))
+	if err != nil || string(body) != "one" {
+		t.Fatalf("body=%q err=%v", body, err)
+	}
+	if err := ops.CopyPublic(domain, "src", "src2"); err != nil {
+		t.Fatal(err)
+	}
+	body, err = os.ReadFile(filepath.Join(sites.Public(domain), "src2", "nested", "b.txt"))
+	if err != nil || string(body) != "two" {
+		t.Fatalf("nested body=%q err=%v", body, err)
+	}
+	if err := ops.CopyPublic(domain, "src/a.txt", "a-copy.txt"); err == nil {
+		t.Fatal("expected overwrite refuse")
+	}
+	if err := ops.CopyPublic(domain, "../data/x", "y"); err == nil {
+		t.Fatal("expected escape refuse")
+	}
+}

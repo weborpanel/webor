@@ -22,7 +22,10 @@
 		expires_at?: string;
 	};
 
+	type BackendRow = { id?: string; prefix?: string; enabled?: boolean };
+
 	let tokens = $state.raw<TokenRow[]>([]);
+	let backends = $state.raw<BackendRow[]>([]);
 	let loading = $state(true);
 	let createBusy = $state(false);
 	let tokenName = $state('github-actions');
@@ -30,17 +33,8 @@
 	let plaintext = $state('');
 	let panelHint = $state('https://panel.example.com');
 
-	let suggestedKind = $derived.by(() => {
-		if (site.isApp) {
-			const rt = site.site?.runtime;
-			if (rt?.kind === 'node') return 'node';
-			return 'binary';
-		}
-		return 'static';
-	});
-
-	let workflowSnippet = $derived(
-		[
+	let workflowSnippet = $derived.by(() => {
+		const lines = [
 			'name: deploy',
 			'on:',
 			'  push:',
@@ -50,15 +44,60 @@
 			'    runs-on: ubuntu-latest',
 			'    steps:',
 			'      - uses: actions/checkout@v4',
-			'      # build your artifact here, then:',
+			'      # build your artifact(s) here, then:'
+		];
+		if (site.isApp) {
+			const rt = site.site?.runtime;
+			const kind = rt?.kind === 'node' ? 'node' : 'binary';
+			lines.push(
+				'      - uses: weborpanel/deploy-action@v1',
+				'        with:',
+				`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
+				`          token: \${{ secrets.WEBOR_TOKEN }}`,
+				`          site: ${site.name}`,
+				`          kind: ${kind}`,
+				`          path: ${kind === 'binary' ? 'bin/server' : './'}`
+			);
+			return lines.join('\n');
+		}
+		// New sites: static files + optional serving paths (kind: api).
+		lines.push(
 			'      - uses: weborpanel/deploy-action@v1',
 			'        with:',
 			`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
 			`          token: \${{ secrets.WEBOR_TOKEN }}`,
 			`          site: ${site.name}`,
-			`          kind: ${suggestedKind}`,
-			`          path: ${suggestedKind === 'binary' ? 'bin/server' : suggestedKind === 'node' ? './' : 'dist'}`
-		].join('\n')
+			'          kind: static',
+			'          path: dist'
+		);
+		for (const b of backends) {
+			if (!b.id) continue;
+			lines.push(
+				`      # serving path ${b.prefix || '/'} → backend-id ${b.id}`,
+				'      - uses: weborpanel/deploy-action@v1',
+				'        with:',
+				`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
+				`          token: \${{ secrets.WEBOR_TOKEN }}`,
+				`          site: ${site.name}`,
+				'          kind: api',
+				`          backend-id: ${b.id}`,
+				'          path: ./api-build'
+			);
+		}
+		if (backends.length === 0) {
+			lines.push(
+				'      # After adding a serving path, also deploy with kind: api and backend-id'
+			);
+		}
+		return lines.join('\n');
+	});
+
+	let snippetHint = $derived(
+		site.isApp
+			? 'Grandfathered app site — kind node/binary'
+			: backends.length > 0
+				? `static + ${backends.length} serving path(s)`
+				: 'kind: static (add serving paths for kind: api)'
 	);
 
 	async function loadTokens() {
@@ -74,6 +113,21 @@
 			toasts.error(errorMessage(e));
 		} finally {
 			loading = false;
+		}
+	}
+
+	async function loadBackends() {
+		if (site.isApp) {
+			backends = [];
+			return;
+		}
+		try {
+			const r = await request<{ backends?: BackendRow[] }>(site.path('/backends'));
+			if (r.ok) {
+				backends = (r.data.backends || []).filter((b) => b.enabled !== false && b.id);
+			}
+		} catch {
+			/* non-fatal */
 		}
 	}
 
@@ -146,14 +200,15 @@
 
 	onMount(() => {
 		void loadTokens();
+		void loadBackends();
 		void loadPanelHint();
 	});
 </script>
 
 <section class="ci">
 	<p class="lead wbr-muted">
-		Mint a site-scoped token for GitHub Actions. CI never creates sites — create this site in the panel first,
-		then deploy with <code>weborpanel/deploy-action</code>.
+		Mint a site-scoped token for GitHub Actions. CI never creates sites or serving paths — set those up in the
+		panel first, then ship artifacts with <code>weborpanel/deploy-action</code>.
 	</p>
 
 	<div class="grid">
@@ -220,14 +275,20 @@
 			{/if}
 		</Card>
 
-		<Card title="Workflow snippet" description={`Suggested kind for this site: ${suggestedKind}`}>
+		<Card title="Workflow snippet" description={snippetHint}>
 			<pre class="snippet">{workflowSnippet}</pre>
 			<CopyField label="workflow" value={workflowSnippet} />
 			<ul class="notes wbr-muted">
 				<li><code>kind: static</code> — upload into <code>public/</code></li>
-				<li><code>kind: binary</code> — single Linux executable (+x enforced)</li>
-				<li><code>kind: node</code> — zip bundle + optional Node runtime</li>
-				<li><code>kind: api</code> — static site HTTP backend (needs <code>backend-id</code>)</li>
+				<li>
+					<code>kind: api</code> — serving path process (needs <code>backend-id</code> from Serving paths)
+				</li>
+				{#if site.isApp}
+					<li>
+						<code>kind: node</code> / <code>binary</code> — legacy app sites only (prefer migrating to a
+						serving path)
+					</li>
+				{/if}
 				<li>Missing site or kind mismatch fails the job — sites are never auto-created.</li>
 			</ul>
 		</Card>
