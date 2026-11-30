@@ -54,6 +54,7 @@ func backendView(domain string, b *config.SiteRoute, active bool) map[string]any
 		"runtime":   runtimeView(b.Runtime),
 		"strip_prefix": b.StripPrefix,
 		"spa_fallback": b.SpaFallback,
+		"persist":      b.Persist,
 	}
 	if b.Handler == config.RouteHandlerStatic {
 		out["dir"] = b.Dir
@@ -665,6 +666,8 @@ type backendPatch struct {
 	RuntimeCmd   *string
 	ClearRuntime bool
 	RuntimeSet   bool
+	Persist      []string
+	PersistSet   bool
 }
 
 func decodeBackendPatch(r *http.Request) (backendPatch, error) {
@@ -709,6 +712,12 @@ func decodeBackendPatch(r *http.Request) (backendPatch, error) {
 		_ = json.Unmarshal(v, &body.ClearRuntime)
 		body.RuntimeSet = true
 	}
+	if v, ok := raw["persist"]; ok {
+		if err := json.Unmarshal(v, &body.Persist); err != nil {
+			return body, fmt.Errorf("invalid persist")
+		}
+		body.PersistSet = true
+	}
 	if v, ok := raw["runtime"]; ok {
 		body.RuntimeSet = true
 		var rt struct {
@@ -749,6 +758,9 @@ func applyBackendPatch(b *config.SiteRoute, body backendPatch) {
 	}
 	if body.Exec != nil {
 		b.Exec = *body.Exec
+	}
+	if body.PersistSet {
+		b.Persist = body.Persist
 	}
 	if body.RuntimeSet {
 		if body.ClearRuntime {
@@ -797,7 +809,8 @@ func (s *Server) deployBackendBinary(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 
-	if err := r.ParseMultipartForm(maxDeployBinaryBytes + 1024); err != nil {
+	maxBytes, limitLabel := siteUploadMax(site)
+	if err := r.ParseMultipartForm(uploadMultipartMemory); err != nil {
 		s.writeErr(w, 400, "invalid multipart form")
 		return
 	}
@@ -820,7 +833,7 @@ func (s *Server) deployBackendBinary(w http.ResponseWriter, r *http.Request, id 
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	n, err := io.Copy(out, io.LimitReader(file, maxDeployBinaryBytes+1))
+	n, err := io.Copy(out, uploadLimitReader(file, maxBytes))
 	closeErr := out.Close()
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -832,9 +845,9 @@ func (s *Server) deployBackendBinary(w http.ResponseWriter, r *http.Request, id 
 		s.writeErr(w, 500, closeErr.Error())
 		return
 	}
-	if n > maxDeployBinaryBytes {
+	if uploadTooBig(n, maxBytes) {
 		_ = os.Remove(tmp)
-		s.writeErr(w, 400, "file exceeds 64 MiB")
+		s.writeErr(w, 400, uploadLimitMessage(limitLabel))
 		return
 	}
 	if err := os.Rename(tmp, staged); err != nil {
@@ -879,12 +892,15 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
 		return
 	}
-	if _, _, ok := site.FindRoute(id); !ok {
+	route, _, ok := site.FindRoute(id)
+	if !ok {
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
 		return
 	}
+	config.NormalizeRoute(&route)
 
-	if err := r.ParseMultipartForm(maxDeployBinaryBytes + 1024); err != nil {
+	maxBytes, limitLabel := siteUploadMax(site)
+	if err := r.ParseMultipartForm(uploadMultipartMemory); err != nil {
 		s.writeErr(w, 400, "invalid multipart form")
 		return
 	}
@@ -915,7 +931,7 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	n, err := io.Copy(out, io.LimitReader(file, maxDeployBinaryBytes+1))
+	n, err := io.Copy(out, uploadLimitReader(file, maxBytes))
 	closeErr := out.Close()
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -927,9 +943,9 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		s.writeErr(w, 500, closeErr.Error())
 		return
 	}
-	if n > maxDeployBinaryBytes {
+	if uploadTooBig(n, maxBytes) {
 		_ = os.Remove(tmp)
-		s.writeErr(w, 400, "file exceeds 64 MiB")
+		s.writeErr(w, 400, uploadLimitMessage(limitLabel))
 		return
 	}
 	if err := os.Rename(tmp, staged); err != nil {
@@ -938,7 +954,7 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 
-	res, err := s.deployHTTPBackendZip(name, id, staged)
+	res, err := s.deployHTTPBackendZip(name, id, staged, route.Persist)
 	if err != nil {
 		s.writeErr(w, 400, err.Error())
 		return
@@ -1030,9 +1046,9 @@ func (s *Server) deployHTTPBackend(domain, id, binaryPath string) (*helper.Deplo
 	return s.ops().DeployHTTPBackend(ctx, domain, id, binaryPath)
 }
 
-func (s *Server) deployHTTPBackendZip(domain, id, zipPath string) (*helper.DeployHTTPBackendZipResult, error) {
+func (s *Server) deployHTTPBackendZip(domain, id, zipPath string, persist []string) (*helper.DeployHTTPBackendZipResult, error) {
 	if s.HelperSocket != "" {
-		raw, _ := json.Marshal(ipc.DeployHTTPBackendZipArgs{Domain: domain, ID: id, ZipPath: zipPath})
+		raw, _ := json.Marshal(ipc.DeployHTTPBackendZipArgs{Domain: domain, ID: id, ZipPath: zipPath, Persist: persist})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{
 			ID: "panel", Operation: ipc.OpDeployHTTPBackendZip, Args: raw,
 		})
@@ -1050,7 +1066,7 @@ func (s *Server) deployHTTPBackendZip(domain, id, zipPath string) (*helper.Deplo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	return s.ops().DeployHTTPBackendZip(ctx, domain, id, zipPath)
+	return s.ops().DeployHTTPBackendZip(ctx, domain, id, zipPath, persist)
 }
 
 func (s *Server) restartHTTPBackend(domain, id string) error {

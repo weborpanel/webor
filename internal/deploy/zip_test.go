@@ -101,3 +101,35 @@ func TestStaticZipIntoPublic(t *testing.T) {
 		t.Fatalf("body=%q err=%v", body, err)
 	}
 }
+
+func TestExtractZipSkipsPersist(t *testing.T) {
+	dir := t.TempDir()
+	zp := filepath.Join(dir, "app.zip")
+	writeZip(t, zp, map[string]string{
+		"app/server.js":     "wrapped",
+		"app/uploads/b.txt": "wrapped-zip",
+	})
+	dest := filepath.Join(dir, "out")
+	if err := os.MkdirAll(filepath.Join(dest, "uploads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "uploads", "a.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy.ExtractZipOpts(zp, dest, deploy.ExtractOptions{
+		FlattenSingleTopDir: true,
+		SkipPrefixes:        []string{"uploads"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "uploads", "a.txt"))
+	if err != nil || string(got) != "keep" {
+		t.Fatalf("uploads overwritten: %q err=%v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "uploads", "b.txt")); !os.IsNotExist(err) {
+		t.Fatalf("wrapped uploads extracted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "server.js")); err != nil {
+		t.Fatal(err)
+	}
+}

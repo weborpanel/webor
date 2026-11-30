@@ -200,7 +200,8 @@ type DeployHTTPBackendZipResult struct {
 }
 
 // DeployHTTPBackendZip extracts a zip into apis/<id>/ and restarts the backend unit.
-func (o *Ops) DeployHTTPBackendZip(ctx context.Context, domain, id, zipPath string) (*DeployHTTPBackendZipResult, error) {
+// persist directories are not overwritten and are created if missing.
+func (o *Ops) DeployHTTPBackendZip(ctx context.Context, domain, id, zipPath string, persist []string) (*DeployHTTPBackendZipResult, error) {
 	_ = ctx
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	id = strings.ToLower(strings.TrimSpace(id))
@@ -224,7 +225,10 @@ func (o *Ops) DeployHTTPBackendZip(ctx context.Context, domain, id, zipPath stri
 	if err := sites.EnsureAPIsDir(domain, id); err != nil {
 		return nil, err
 	}
-	if err := deploy.ExtractZip(zipPath, root); err != nil {
+	if err := deploy.ExtractZipOpts(zipPath, root, deploy.ExtractOptions{
+		FlattenSingleTopDir: true,
+		SkipPrefixes:        persist,
+	}); err != nil {
 		return nil, err
 	}
 	u := sites.Username(domain)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
@@ -120,10 +121,12 @@ func (s *Server) handleSiteCI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type routeCI struct {
-		Name    string `json:"name"`
-		Handler string `json:"handler"`
-		Path    string `json:"path,omitempty"`
-		Exec    string `json:"exec,omitempty"`
+		Name    string         `json:"name"`
+		Handler string         `json:"handler"`
+		Path    string         `json:"path,omitempty"`
+		Exec    string         `json:"exec,omitempty"`
+		Runtime map[string]any `json:"runtime,omitempty"`
+		Persist []string       `json:"persist,omitempty"`
 	}
 	var routes []routeCI
 	for i := range site.Routes {
@@ -132,7 +135,18 @@ func (s *Server) handleSiteCI(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		config.NormalizeRoute(&b)
-		routes = append(routes, routeCI{Name: b.Name, Handler: b.Handler, Path: b.Path, Exec: b.Exec})
+		persist := b.Persist
+		if persist == nil {
+			persist = []string{}
+		}
+		routes = append(routes, routeCI{
+			Name:    b.Name,
+			Handler: b.Handler,
+			Path:    b.Path,
+			Exec:    b.Exec,
+			Runtime: runtimeView(b.Runtime),
+			Persist: persist,
+		})
 	}
 	if routes == nil {
 		routes = []routeCI{}
@@ -143,6 +157,7 @@ func (s *Server) handleSiteCI(w http.ResponseWriter, r *http.Request) {
 		"name":    site.Name,
 		"type":    site.Type,
 		"exec":    site.Exec,
+		"arch":    runtime.GOARCH,
 		"runtime": runtimeView(site.Runtime),
 		"routes":  routes,
 	})

@@ -332,10 +332,13 @@ func ValidateExtractPublicArchiveArgs(a ExtractPublicArchiveArgs) error {
 	}
 	switch strings.ToLower(strings.TrimSpace(a.Format)) {
 	case "", "zip", "tar", "tar.gz", "tgz":
-		return nil
 	default:
 		return fmt.Errorf("unsupported format %q", a.Format)
 	}
+	if err := config.ValidatePersistPaths(a.Skip); err != nil {
+		return fmt.Errorf("skip: %w", err)
+	}
+	return nil
 }
 
 // ValidateDeployStaticZipArgs validates DeployStaticZip arguments.
@@ -602,6 +605,9 @@ func ValidateDeployCronZipArgs(a DeployCronZipArgs) error {
 	if strings.TrimSpace(a.ZipPath) == "" {
 		return fmt.Errorf("zip_path is required")
 	}
+	if err := config.ValidatePersistPaths(a.Persist); err != nil {
+		return fmt.Errorf("persist: %w", err)
+	}
 	return nil
 }
 
@@ -658,6 +664,9 @@ func ValidateDeployProcessZipArgs(a DeployProcessZipArgs) error {
 	}
 	if strings.TrimSpace(a.ZipPath) == "" {
 		return fmt.Errorf("zip_path is required")
+	}
+	if err := config.ValidatePersistPaths(a.Persist); err != nil {
+		return fmt.Errorf("persist: %w", err)
 	}
 	return nil
 }
@@ -1014,6 +1023,9 @@ func ValidateDeployHTTPBackendZipArgs(a DeployHTTPBackendZipArgs) error {
 	}
 	if strings.Contains(p, "..") {
 		return fmt.Errorf("invalid zip_path")
+	}
+	if err := config.ValidatePersistPaths(a.Persist); err != nil {
+		return fmt.Errorf("persist: %w", err)
 	}
 	return nil
 }

@@ -12,6 +12,9 @@
 	import { ApprovalFlow } from '#lib/approval.svelte.ts';
 	import ApprovalBanner from '#lib/components/ApprovalBanner.svelte';
 	import { describeCron, isValidCron } from '#lib/schedule.ts';
+	import LogViewer from '#lib/components/LogViewer.svelte';
+
+	const backupStreams = [{ value: 'backup', label: 'Backup' }];
 
 	type BackupSettings = {
 		enabled?: boolean;
@@ -530,6 +533,19 @@
 			</Card>
 		</div>
 	</div>
+
+	<section class="logs" aria-labelledby="backup-logs-heading">
+		<div class="logs-head">
+			<h2 id="backup-logs-heading">Run logs</h2>
+			<p>Host backup runs under /var/log/webor.</p>
+		</div>
+		<LogViewer
+			listUrl="/api/system/log-files"
+			readUrl={(file, lines) => `/api/system/log-files/${encodeURIComponent(file)}?lines=${lines}`}
+			streams={backupStreams}
+			downloadPrefix="backup"
+		/>
+	</section>
 {/if}
 
 <style>
@@ -557,6 +573,20 @@
 	.stack {
 		display: grid;
 		gap: 1rem;
+	}
+	.logs {
+		display: grid;
+		gap: 0.65rem;
+		margin-top: 1rem;
+	}
+	.logs-head h2 {
+		margin: 0;
+		font-size: 1rem;
+	}
+	.logs-head p {
+		margin: 0.2rem 0 0;
+		font-size: 0.85rem;
+		color: var(--muted);
 	}
 	.form {
 		display: grid;

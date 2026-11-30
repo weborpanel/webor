@@ -215,9 +215,9 @@ func (o *Ops) DeployCronBinary(ctx context.Context, domain, job, binaryPath stri
 }
 
 // DeployCronZip extracts a zip into crons/<job>/.
-func (o *Ops) DeployCronZip(ctx context.Context, domain, job, zipPath string) (string, error) {
+func (o *Ops) DeployCronZip(ctx context.Context, domain, job, zipPath string, persist []string) (string, error) {
 	_ = ctx
-	return o.deployTaskZip(domain, job, zipPath, true)
+	return o.deployTaskZip(domain, job, zipPath, true, persist)
 }
 
 // ListCronDir lists a directory under crons/<job>/.
@@ -325,7 +325,7 @@ func (o *Ops) deployTaskBinary(domain, job, binaryPath string, cron bool) (strin
 	return dest, nil
 }
 
-func (o *Ops) deployTaskZip(domain, job, zipPath string, cron bool) (string, error) {
+func (o *Ops) deployTaskZip(domain, job, zipPath string, cron bool, persist []string) (string, error) {
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	job = strings.TrimSpace(job)
 	zipPath = strings.TrimSpace(zipPath)
@@ -347,7 +347,10 @@ func (o *Ops) deployTaskZip(domain, job, zipPath string, cron bool) (string, err
 		}
 		root = sites.ProcessDir(domain, job)
 	}
-	if err := deploy.ExtractZip(zipPath, root); err != nil {
+	if err := deploy.ExtractZipOpts(zipPath, root, deploy.ExtractOptions{
+		FlattenSingleTopDir: true,
+		SkipPrefixes:        persist,
+	}); err != nil {
 		return "", err
 	}
 	u := sites.Username(domain)

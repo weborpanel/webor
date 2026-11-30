@@ -113,7 +113,7 @@ func makeDeployCronZip(ops *helper.Ops) HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		root, err := ops.DeployCronZip(ctx, args.Domain, args.Job, args.ZipPath)
+		root, err := ops.DeployCronZip(ctx, args.Domain, args.Job, args.ZipPath, args.Persist)
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
@@ -273,7 +273,7 @@ func makeDeployProcessZip(ops *helper.Ops) HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		root, err := ops.DeployProcessZip(ctx, args.Domain, args.Job, args.ZipPath)
+		root, err := ops.DeployProcessZip(ctx, args.Domain, args.Job, args.ZipPath, args.Persist)
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}

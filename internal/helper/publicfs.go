@@ -51,12 +51,12 @@ func (o *Ops) ReadPublicFileBase64(domain, rel string) (name string, b64 string,
 
 // ExtractPublicArchive extracts a staged archive into destRel under public/.
 func (o *Ops) ExtractPublicArchive(domain, archivePath, destRel, format string) (string, error) {
-	return o.ExtractTreeArchive(domain, sites.TreePublic, archivePath, destRel, format)
+	return o.ExtractTreeArchive(domain, sites.TreePublic, archivePath, destRel, format, nil)
 }
 
 // ExtractPublicArchiveRel extracts an archive that already lives under public/.
 func (o *Ops) ExtractPublicArchiveRel(domain, path, destRel, format string) (string, error) {
-	return o.ExtractTreeArchiveRel(domain, sites.TreePublic, path, destRel, format)
+	return o.ExtractTreeArchiveRel(domain, sites.TreePublic, path, destRel, format, nil)
 }
 
 // CopyPublic copies a file or directory within public/. Destination must not exist.

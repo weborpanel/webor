@@ -5,7 +5,7 @@ Push CI-built artifacts straight to an **existing** Webor site. The Action never
 ## One-time setup
 
 1. Create the site in the panel (domain only). Use the setup wizard for Static, Static+API, or SSR — or add serving paths later.
-2. Open the site → **CI** → **Create token**. Copy `WEBOR_TOKEN` once into the GitHub repo secret.
+2. Open the site → **Deploy** → **Create token**. Copy `WEBOR_TOKEN` once into the GitHub repo secret.
 3. Set repository variable `WEBOR_PANEL_URL` to the panel URL:
    - Domain: `https://panel.example.com`
    - First-boot IP/port: `https://203.0.113.10:8443` (use `insecure: true` if the cert is self-signed)
@@ -21,17 +21,16 @@ on:
     branches: [main]
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      # build your artifact…
-      - uses: weborpanel/deploy-action@v1
+      - uses: weborpanel/node-action@v1
         with:
           panel-url: ${{ vars.WEBOR_PANEL_URL }}
           token: ${{ secrets.WEBOR_TOKEN }}
           site: example.com
           target: api
-          path: ./api-build
+          path: ./api
       - uses: weborpanel/deploy-action@v1
         with:
           panel-url: ${{ vars.WEBOR_PANEL_URL }}

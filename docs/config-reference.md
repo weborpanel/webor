@@ -24,6 +24,7 @@ sites:
       memory_max: 256M           # also caps builds (OOM → clear panel error)
       cpu_quota: 100%            # systemd CPUQuota; 100% = 1 core (panel: 1c, 2c, …)
       disk_quota: 10M            # default for new sites; panel presets 10M–10G
+      upload_max: ""             # empty = no deploy upload cap; or 64M, 256M, 1G, 5G, 2G, …
       log_max: 200M            # max size of the active stream file before mid-day rotate
   - name: app.example.com
     parent: example.com          # subdomain: own public/, inherits DBs + cache
@@ -61,10 +62,11 @@ sites:
 - Passwords are not stored in this file; they live under `state/secrets/`.
 - `cron:` oneshots live under `crons/<name>/`; `jobs:` (Processes UI) under `processes/<name>/`. Both need systemd; timers need `timers.target` (`wbr doctor` checks it).
 - Panel tabs **Crons** / **Processes** edit these via HTTP API (no step-up approval).
-- **Limits:** panel Settings only offers presets (memory/CPU/disk). Disk default for new sites is `10M`; presets run through `10G`. Changing limits rewrites site units (routine helper op, no approval).
+- **Limits:** panel Settings offers presets for memory, CPU, and disk, plus an upload size (No limit, or 64M / 256M / 1G / 5G, or any custom size such as `2G`). Disk default for new sites is `10M`; disk presets run through `10G`. Upload size defaults to no cap. Changing memory or CPU rewrites site units (routine helper op, no approval).
+- **Persist:** `routes[].persist` (and `cron` / `jobs` `persist`) lists directories deploy must not overwrite or delete, relative to that deploy root. Example: `uploads`. Edit route folders under Serving paths → Settings.
 - **HTTPS:** `https: true` is set by the panel after a green DNS checklist, not by hand-editing on a live box unless you know you will reload Caddy.
 - **Backups:** repository credentials and schedule live in helper state / secrets, not as a full dump in this YAML sketch. Configure from Panel → Backups. Optional `backup.include_logs: true` stages site `logs/` and `/var/log/webor` (default off).
-- **Logs:** site streams live under `/srv/sites/<domain>/logs/`; backup runs under `/var/log/webor/backup.log`. `limits.log_max` is the active-file size threshold for rotation (see site Logs UI and host Logs).
+- **Logs:** site streams live under `/srv/sites/<domain>/logs/`; backup runs under `/var/log/webor/backup.log`. `limits.log_max` is the active-file size threshold for rotation (see site Logs and the run log on Backups).
 - **Routes** (`routes:` — static files and/or app processes) are managed from **Serving paths**; app units bind `PORT`/`HOST` injected by Webor. See [routes plan](plans/routes-and-deploy-targets.md).
 
 ## Related

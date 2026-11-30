@@ -74,6 +74,8 @@ type Limits struct {
 	LogMax    string `yaml:"log_max,omitempty"`
 	MemoryMax string `yaml:"memory_max,omitempty"`
 	CPUQuota  string `yaml:"cpu_quota,omitempty"` // systemd CPUQuota, e.g. 100% = 1 core
+	// UploadMax caps a single deploy upload. Empty means no cap.
+	UploadMax string `yaml:"upload_max,omitempty"`
 }
 
 // CronJob is a oneshot job for a site. Schedule is optional (empty = Run now only).
@@ -82,6 +84,7 @@ type CronJob struct {
 	Schedule string       `yaml:"schedule,omitempty"` // 5-field cron; empty = no timer
 	Exec     string       `yaml:"exec"`
 	Runtime  *SiteRuntime `yaml:"runtime,omitempty"` // optional Node (managed or BYO)
+	Persist  []string     `yaml:"persist,omitempty"` // dirs kept across zip deploys (e.g. uploads)
 }
 
 // Job is a long-running (Type=simple) per-site service with no schedule.
@@ -89,6 +92,7 @@ type Job struct {
 	Name    string       `yaml:"name"`
 	Exec    string       `yaml:"exec"`
 	Runtime *SiteRuntime `yaml:"runtime,omitempty"` // optional Node (managed or BYO)
+	Persist []string     `yaml:"persist,omitempty"` // dirs kept across zip deploys (e.g. uploads)
 }
 
 // Mail is reserved so adding mail later does not break existing configs.

@@ -32,8 +32,7 @@ func requireFSWriteTree(w http.ResponseWriter, s *Server, tree string) bool {
 }
 
 const (
-	maxPublicFileBytes    = 32 * 1024 * 1024
-	maxPublicArchiveBytes = 100 * 1024 * 1024
+	maxPublicFileBytes = 32 * 1024 * 1024
 	// Panel text editor cap (textarea + JSON round-trip).
 	maxPublicEditBytes = 1 * 1024 * 1024
 )
@@ -478,7 +477,15 @@ func (s *Server) handleFSExtract(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
 	var dest, format, archivePath, treeRaw string
 	if strings.HasPrefix(ct, "multipart/") {
-		if err := r.ParseMultipartForm(maxPublicArchiveBytes + 1024); err != nil {
+		sitesMu.Lock()
+		_, uploadSite, siteErr := s.findSite(name)
+		sitesMu.Unlock()
+		if siteErr != nil {
+			s.writeErr(w, 500, siteErr.Error())
+			return
+		}
+		maxBytes, limitLabel := siteUploadMax(uploadSite)
+		if err := r.ParseMultipartForm(uploadMultipartMemory); err != nil {
 			s.writeErr(w, 400, "invalid multipart form")
 			return
 		}
@@ -510,7 +517,7 @@ func (s *Server) handleFSExtract(w http.ResponseWriter, r *http.Request) {
 			s.writeErr(w, 500, err.Error())
 			return
 		}
-		n, err := io.Copy(out, io.LimitReader(file, maxPublicArchiveBytes+1))
+		n, err := io.Copy(out, uploadLimitReader(file, maxBytes))
 		closeErr := out.Close()
 		if err != nil {
 			_ = os.Remove(tmp)
@@ -522,9 +529,9 @@ func (s *Server) handleFSExtract(w http.ResponseWriter, r *http.Request) {
 			s.writeErr(w, 500, closeErr.Error())
 			return
 		}
-		if n > maxPublicArchiveBytes {
+		if uploadTooBig(n, maxBytes) {
 			_ = os.Remove(tmp)
-			s.writeErr(w, 400, fmt.Sprintf("archive exceeds %d bytes", maxPublicArchiveBytes))
+			s.writeErr(w, 400, uploadLimitMessage(limitLabel))
 			return
 		}
 		if err := os.Rename(tmp, staged); err != nil {
@@ -557,7 +564,7 @@ func (s *Server) handleFSExtract(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if relPath != "" {
-			outDir, err := s.extractTreeArchiveRel(name, tree, relPath, dest, format)
+			outDir, err := s.extractTreeArchiveRel(name, tree, relPath, dest, format, s.persistForTree(name, tree))
 			if err != nil {
 				s.writeErr(w, 400, err.Error())
 				return
@@ -573,7 +580,7 @@ func (s *Server) handleFSExtract(w http.ResponseWriter, r *http.Request) {
 			s.writeErr(w, 400, "file, path, or archive_path is required")
 			return
 		}
-		outDir, err := s.extractTreeArchive(name, tree, archivePath, dest, format)
+		outDir, err := s.extractTreeArchive(name, tree, archivePath, dest, format, s.persistForTree(name, tree))
 		if err != nil {
 			s.writeErr(w, 400, err.Error())
 			return
@@ -589,7 +596,7 @@ func (s *Server) handleFSExtract(w http.ResponseWriter, r *http.Request) {
 	if !requireFSWriteTree(w, s, tree) {
 		return
 	}
-	outDir, err := s.extractTreeArchive(name, tree, archivePath, dest, format)
+	outDir, err := s.extractTreeArchive(name, tree, archivePath, dest, format, s.persistForTree(name, tree))
 	if err != nil {
 		s.writeErr(w, 400, err.Error())
 		return
@@ -713,27 +720,24 @@ func (s *Server) writePublicFile(domain, path string, data []byte) error {
 	return s.writeTreeFile(domain, sites.TreePublic, path, data)
 }
 
-func (s *Server) extractTreeArchive(domain, tree, archivePath, dest, format string) (string, error) {
-	if s.HelperSocket != "" {
-		raw, _ := json.Marshal(ipc.ExtractPublicArchiveArgs{
-			Domain: domain, Tree: tree, ArchivePath: archivePath, Dest: dest, Format: format,
-		})
-		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpExtractPublicArchive, Args: raw})
-		if err != nil {
-			return "", err
-		}
-		if !resp.OK {
-			return "", fmt.Errorf("%s", resp.Error)
-		}
-		return resp.Message, nil
+func (s *Server) persistForTree(domain, tree string) []string {
+	tree = strings.TrimSpace(tree)
+	if tree != "" && tree != sites.TreePublic {
+		return nil
 	}
-	return s.ops().ExtractTreeArchive(domain, tree, archivePath, dest, format)
+	sitesMu.Lock()
+	_, site, err := s.findSite(domain)
+	sitesMu.Unlock()
+	if err != nil || site == nil {
+		return nil
+	}
+	return site.PublicPersist()
 }
 
-func (s *Server) extractTreeArchiveRel(domain, tree, path, dest, format string) (string, error) {
+func (s *Server) extractTreeArchive(domain, tree, archivePath, dest, format string, skip []string) (string, error) {
 	if s.HelperSocket != "" {
 		raw, _ := json.Marshal(ipc.ExtractPublicArchiveArgs{
-			Domain: domain, Tree: tree, Path: path, Dest: dest, Format: format,
+			Domain: domain, Tree: tree, ArchivePath: archivePath, Dest: dest, Format: format, Skip: skip,
 		})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpExtractPublicArchive, Args: raw})
 		if err != nil {
@@ -744,5 +748,22 @@ func (s *Server) extractTreeArchiveRel(domain, tree, path, dest, format string) 
 		}
 		return resp.Message, nil
 	}
-	return s.ops().ExtractTreeArchiveRel(domain, tree, path, dest, format)
+	return s.ops().ExtractTreeArchive(domain, tree, archivePath, dest, format, skip)
+}
+
+func (s *Server) extractTreeArchiveRel(domain, tree, path, dest, format string, skip []string) (string, error) {
+	if s.HelperSocket != "" {
+		raw, _ := json.Marshal(ipc.ExtractPublicArchiveArgs{
+			Domain: domain, Tree: tree, Path: path, Dest: dest, Format: format, Skip: skip,
+		})
+		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpExtractPublicArchive, Args: raw})
+		if err != nil {
+			return "", err
+		}
+		if !resp.OK {
+			return "", fmt.Errorf("%s", resp.Error)
+		}
+		return resp.Message, nil
+	}
+	return s.ops().ExtractTreeArchiveRel(domain, tree, path, dest, format, skip)
 }

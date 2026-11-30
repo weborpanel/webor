@@ -18,8 +18,6 @@ import (
 	"github.com/weborpanel/webor/internal/sites"
 )
 
-const maxDeployBinaryBytes = 64 * 1024 * 1024
-
 // uploadsRoot returns the panel upload staging root (per-domain subdirs).
 func (s *Server) uploadsRoot() string {
 	if s.UploadsDir != "" {
@@ -67,7 +65,8 @@ func (s *Server) handleDeployBinary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseMultipartForm(maxDeployBinaryBytes + 1024); err != nil {
+	maxBytes, limitLabel := siteUploadMax(site)
+	if err := r.ParseMultipartForm(uploadMultipartMemory); err != nil {
 		s.writeErr(w, 400, "invalid multipart form")
 		return
 	}
@@ -90,7 +89,7 @@ func (s *Server) handleDeployBinary(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	n, err := io.Copy(out, io.LimitReader(file, maxDeployBinaryBytes+1))
+	n, err := io.Copy(out, uploadLimitReader(file, maxBytes))
 	closeErr := out.Close()
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -102,9 +101,9 @@ func (s *Server) handleDeployBinary(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 500, closeErr.Error())
 		return
 	}
-	if n > maxDeployBinaryBytes {
+	if uploadTooBig(n, maxBytes) {
 		_ = os.Remove(tmp)
-		s.writeErr(w, 400, "file exceeds 64 MiB")
+		s.writeErr(w, 400, uploadLimitMessage(limitLabel))
 		return
 	}
 	if err := os.Rename(tmp, staged); err != nil {
@@ -154,7 +153,8 @@ func (s *Server) handleDeployAppZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseMultipartForm(maxDeployBinaryBytes + 1024); err != nil {
+	maxBytes, limitLabel := siteUploadMax(site)
+	if err := r.ParseMultipartForm(uploadMultipartMemory); err != nil {
 		s.writeErr(w, 400, "invalid multipart form")
 		return
 	}
@@ -185,7 +185,7 @@ func (s *Server) handleDeployAppZip(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	n, err := io.Copy(out, io.LimitReader(file, maxDeployBinaryBytes+1))
+	n, err := io.Copy(out, uploadLimitReader(file, maxBytes))
 	closeErr := out.Close()
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -197,9 +197,9 @@ func (s *Server) handleDeployAppZip(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 500, closeErr.Error())
 		return
 	}
-	if n > maxDeployBinaryBytes {
+	if uploadTooBig(n, maxBytes) {
 		_ = os.Remove(tmp)
-		s.writeErr(w, 400, "file exceeds 64 MiB")
+		s.writeErr(w, 400, uploadLimitMessage(limitLabel))
 		return
 	}
 	if err := os.Rename(tmp, staged); err != nil {

@@ -193,12 +193,13 @@ type ReadPublicFileArgs struct {
 // ArchivePath is absolute under tmp/uploads/tree. Path is relative under the tree
 // (resolved by the helper when ArchivePath is empty).
 type ExtractPublicArchiveArgs struct {
-	Domain      string `json:"domain"`
-	Tree        string `json:"tree,omitempty"`
-	ArchivePath string `json:"archive_path,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Dest        string `json:"dest"`
-	Format      string `json:"format"`
+	Domain      string   `json:"domain"`
+	Tree        string   `json:"tree,omitempty"`
+	ArchivePath string   `json:"archive_path,omitempty"`
+	Path        string   `json:"path,omitempty"`
+	Dest        string   `json:"dest"`
+	Format      string   `json:"format"`
+	Skip        []string `json:"skip,omitempty"`
 }
 
 // DeployStaticZipArgs extracts a zip into the site's public/ directory.
@@ -305,9 +306,10 @@ type DeployCronBinaryArgs struct {
 
 // DeployCronZipArgs extracts a zip into crons/<job>/.
 type DeployCronZipArgs struct {
-	Domain  string `json:"domain"`
-	Job     string `json:"job"`
-	ZipPath string `json:"zip_path"`
+	Domain  string   `json:"domain"`
+	Job     string   `json:"job"`
+	ZipPath string   `json:"zip_path"`
+	Persist []string `json:"persist,omitempty"`
 }
 
 // ListCronDirArgs lists under crons/<job>/.
@@ -366,9 +368,10 @@ type DeployProcessBinaryArgs struct {
 
 // DeployProcessZipArgs extracts a zip into processes/<job>/.
 type DeployProcessZipArgs struct {
-	Domain  string `json:"domain"`
-	Job     string `json:"job"`
-	ZipPath string `json:"zip_path"`
+	Domain  string   `json:"domain"`
+	Job     string   `json:"job"`
+	ZipPath string   `json:"zip_path"`
+	Persist []string `json:"persist,omitempty"`
 }
 
 // ListProcessDirArgs lists under processes/<job>/.
@@ -567,9 +570,10 @@ type DeployHTTPBackendArgs struct {
 
 // DeployHTTPBackendZipArgs extracts a zip into apis/<id>/ and restarts the backend.
 type DeployHTTPBackendZipArgs struct {
-	Domain  string `json:"domain"`
-	ID      string `json:"id,omitempty"`
-	ZipPath string `json:"zip_path"`
+	Domain  string   `json:"domain"`
+	ID      string   `json:"id,omitempty"`
+	ZipPath string   `json:"zip_path"`
+	Persist []string `json:"persist,omitempty"`
 }
 
 // HTTPBackendStatusArgs reports whether the backend unit is active.

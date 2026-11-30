@@ -101,7 +101,7 @@ func makeDeployHTTPBackendZip(ops *helper.Ops) HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		res, err := ops.DeployHTTPBackendZip(ctx, args.Domain, backendIDOrDefault(args.ID), args.ZipPath)
+		res, err := ops.DeployHTTPBackendZip(ctx, args.Domain, backendIDOrDefault(args.ID), args.ZipPath, args.Persist)
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}

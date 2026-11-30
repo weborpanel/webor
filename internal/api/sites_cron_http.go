@@ -43,6 +43,7 @@ func cronView(domain string, job config.CronJob, st *helper.CronStatusResult) ma
 		"unit":     systemd.CronServiceUnitName(domain, job.Name),
 		"timer":    systemd.CronTimerUnitName(domain, job.Name),
 		"runtime":  runtimeView(job.Runtime),
+		"persist":  job.Persist,
 	}
 	if st != nil {
 		v["timer_active"] = st.TimerActive
@@ -177,6 +178,7 @@ func (s *Server) handlePatchCron(w http.ResponseWriter, r *http.Request) {
 			Command string `json:"command"`
 			Clear   bool   `json:"clear"`
 		} `json:"runtime"`
+		Persist *[]string `json:"persist"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		s.writeErr(w, 400, "invalid json")
@@ -232,6 +234,13 @@ func (s *Server) handlePatchCron(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if body.Persist != nil {
+		if err := config.ValidatePersistPaths(*body.Persist); err != nil {
+			s.writeErr(w, 400, "persist: "+err.Error())
+			return
+		}
+		job.Persist = config.NormalizePersistPaths(*body.Persist)
 	}
 	if job.HasNodeRuntime() && job.Runtime.Command == "" {
 		if err := s.ensureNodeRuntime(job.Runtime.Version); err != nil {
@@ -409,12 +418,13 @@ func (s *Server) deployCronUpload(w http.ResponseWriter, r *http.Request, zip bo
 		s.writeErr(w, 404, "cron job not found")
 		return
 	}
-	staged, err := s.stageUpload(w, r, name, "cron-"+jobName, zip)
+	staged, err := s.stageUpload(w, r, site, "cron-"+jobName, zip)
 	if err != nil {
 		return
 	}
 	if zip {
-		root, err := s.deployCronZip(name, jobName, staged)
+		job, _, _ := site.FindCron(jobName)
+		root, err := s.deployCronZip(name, jobName, staged, job.Persist)
 		if err != nil {
 			s.writeErr(w, 400, err.Error())
 			return
@@ -430,8 +440,13 @@ func (s *Server) deployCronUpload(w http.ResponseWriter, r *http.Request, zip bo
 	s.writeJSON(w, 200, map[string]any{"ok": true, "binary": dest, "job": jobName})
 }
 
-func (s *Server) stageUpload(w http.ResponseWriter, r *http.Request, siteName, subdir string, zip bool) (string, error) {
-	if err := r.ParseMultipartForm(maxDeployBinaryBytes + 1024); err != nil {
+func (s *Server) stageUpload(w http.ResponseWriter, r *http.Request, site *config.Site, subdir string, zip bool) (string, error) {
+	siteName := ""
+	if site != nil {
+		siteName = site.Name
+	}
+	maxBytes, limitLabel := siteUploadMax(site)
+	if err := r.ParseMultipartForm(uploadMultipartMemory); err != nil {
 		s.writeErr(w, 400, "invalid multipart form")
 		return "", err
 	}
@@ -469,7 +484,7 @@ func (s *Server) stageUpload(w http.ResponseWriter, r *http.Request, siteName, s
 		s.writeErr(w, 500, err.Error())
 		return "", err
 	}
-	n, err := io.Copy(out, io.LimitReader(file, maxDeployBinaryBytes+1))
+	n, err := io.Copy(out, uploadLimitReader(file, maxBytes))
 	closeErr := out.Close()
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -481,9 +496,9 @@ func (s *Server) stageUpload(w http.ResponseWriter, r *http.Request, siteName, s
 		s.writeErr(w, 500, closeErr.Error())
 		return "", closeErr
 	}
-	if n > maxDeployBinaryBytes {
+	if uploadTooBig(n, maxBytes) {
 		_ = os.Remove(tmp)
-		s.writeErr(w, 400, "file exceeds 64 MiB")
+		s.writeErr(w, 400, uploadLimitMessage(limitLabel))
 		return "", fmt.Errorf("too large")
 	}
 	if err := os.Rename(tmp, staged); err != nil {
@@ -614,9 +629,9 @@ func (s *Server) deployCronBinary(domain, job, path string) (string, error) {
 	return s.ops().DeployCronBinary(ctx, domain, job, path)
 }
 
-func (s *Server) deployCronZip(domain, job, path string) (string, error) {
+func (s *Server) deployCronZip(domain, job, path string, persist []string) (string, error) {
 	if s.HelperSocket != "" {
-		raw, _ := json.Marshal(ipc.DeployCronZipArgs{Domain: domain, Job: job, ZipPath: path})
+		raw, _ := json.Marshal(ipc.DeployCronZipArgs{Domain: domain, Job: job, ZipPath: path, Persist: persist})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpDeployCronZip, Args: raw})
 		if err != nil {
 			return "", err
@@ -632,7 +647,7 @@ func (s *Server) deployCronZip(domain, job, path string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	return s.ops().DeployCronZip(ctx, domain, job, path)
+	return s.ops().DeployCronZip(ctx, domain, job, path, persist)
 }
 
 func (s *Server) listCronDir(domain, job, path string) ([]helper.PublicFSEntry, error) {

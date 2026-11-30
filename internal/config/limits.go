@@ -124,6 +124,19 @@ func MemoryOptionsForHost(hostMemBytes int64) []LimitOption {
 	return out
 }
 
+// UploadPresets are the Settings choices for a deploy upload cap. Empty value is "No limit".
+var UploadPresets = []string{"64M", "256M", "1G", "5G"}
+
+// UploadOptions returns the upload size presets. Custom sizes are also valid.
+func UploadOptions() []LimitOption {
+	out := make([]LimitOption, 0, len(UploadPresets)+1)
+	out = append(out, LimitOption{Value: "", Label: "No limit"})
+	for _, p := range UploadPresets {
+		out = append(out, LimitOption{Value: p, Label: formatSizeLabel(p)})
+	}
+	return out
+}
+
 // DiskOptionsForPanel returns disk presets up to 10G (panel ceiling).
 func DiskOptionsForPanel() []LimitOption {
 	out := make([]LimitOption, 0, len(DiskPresets)+1)
@@ -172,6 +185,7 @@ func NormalizeLimits(l *Limits) {
 	l.CPUQuota = strings.TrimSpace(l.CPUQuota)
 	l.DiskQuota = strings.TrimSpace(l.DiskQuota)
 	l.LogMax = strings.TrimSpace(l.LogMax)
+	l.UploadMax = strings.TrimSpace(l.UploadMax)
 }
 
 // ValidateLimits checks yaml/API size and CPU formats (does not enforce panel presets).
@@ -188,6 +202,9 @@ func ValidateLimits(l Limits) error {
 	}
 	if err := ValidateCPUQuota(l.CPUQuota); err != nil {
 		return err
+	}
+	if err := ValidateSizeString(l.UploadMax); err != nil {
+		return fmt.Errorf("upload_max: %w", err)
 	}
 	return nil
 }

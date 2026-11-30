@@ -16,6 +16,6 @@ CI builds Linux artifacts (decision 0007), but operators still hand-copy them on
 
 ## Consequences
 
-- Panel Site → **CI** mints tokens and shows a workflow snippet.
+- Panel Site → **Deploy** mints tokens and shows a workflow snippet.
 - Kind mismatch or missing site fails the job.
 - Complements 0007/0008; does not replace Deploy-from-URL.

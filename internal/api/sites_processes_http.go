@@ -38,6 +38,7 @@ func processView(domain string, job config.Job, st *helper.JobStatusResult) map[
 		"dir":     "processes/" + strings.ToLower(strings.TrimSpace(job.Name)),
 		"unit":    systemd.JobServiceUnitName(domain, job.Name),
 		"runtime": runtimeView(job.Runtime),
+		"persist": job.Persist,
 	}
 	if st != nil {
 		v["active"] = st.Active
@@ -154,7 +155,8 @@ func (s *Server) handlePatchProcess(w http.ResponseWriter, r *http.Request) {
 	name := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
 	jobName := strings.TrimSpace(r.PathValue("job"))
 	var body struct {
-		Exec    *string `json:"exec"`
+		Exec    *string   `json:"exec"`
+		Persist *[]string `json:"persist"`
 		Runtime *struct {
 			Kind    string `json:"kind"`
 			Version string `json:"version"`
@@ -191,6 +193,13 @@ func (s *Server) handlePatchProcess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		job.Exec = execPath
+	}
+	if body.Persist != nil {
+		if err := config.ValidatePersistPaths(*body.Persist); err != nil {
+			s.writeErr(w, 400, "persist: "+err.Error())
+			return
+		}
+		job.Persist = config.NormalizePersistPaths(*body.Persist)
 	}
 	if body.Runtime != nil {
 		if body.Runtime.Clear || strings.TrimSpace(body.Runtime.Kind) == "" {
@@ -366,12 +375,13 @@ func (s *Server) deployProcessUpload(w http.ResponseWriter, r *http.Request, zip
 		s.writeErr(w, 404, "process not found")
 		return
 	}
-	staged, err := s.stageUpload(w, r, name, "proc-"+jobName, zip)
+	staged, err := s.stageUpload(w, r, site, "proc-"+jobName, zip)
 	if err != nil {
 		return
 	}
 	if zip {
-		root, err := s.deployProcessZip(name, jobName, staged)
+		job, _, _ := site.FindJob(jobName)
+		root, err := s.deployProcessZip(name, jobName, staged, job.Persist)
 		if err != nil {
 			s.writeErr(w, 400, err.Error())
 			return
@@ -505,9 +515,9 @@ func (s *Server) deployProcessBinary(domain, job, path string) (string, error) {
 	return s.ops().DeployProcessBinary(ctx, domain, job, path)
 }
 
-func (s *Server) deployProcessZip(domain, job, path string) (string, error) {
+func (s *Server) deployProcessZip(domain, job, path string, persist []string) (string, error) {
 	if s.HelperSocket != "" {
-		raw, _ := json.Marshal(ipc.DeployProcessZipArgs{Domain: domain, Job: job, ZipPath: path})
+		raw, _ := json.Marshal(ipc.DeployProcessZipArgs{Domain: domain, Job: job, ZipPath: path, Persist: persist})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpDeployProcessZip, Args: raw})
 		if err != nil {
 			return "", err
@@ -523,7 +533,7 @@ func (s *Server) deployProcessZip(domain, job, path string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	return s.ops().DeployProcessZip(ctx, domain, job, path)
+	return s.ops().DeployProcessZip(ctx, domain, job, path, persist)
 }
 
 func (s *Server) listProcessDir(domain, job, path string) ([]helper.PublicFSEntry, error) {

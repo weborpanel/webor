@@ -18,8 +18,8 @@
 
 	type LimitOption = { value: string; label: string };
 	type LimitsPayload = ApiBase & {
-		limits?: { memory_max?: string; cpu_quota?: string; disk_quota?: string; log_max?: string };
-		options?: { memory?: LimitOption[]; cpu?: LimitOption[]; disk?: LimitOption[] };
+		limits?: { memory_max?: string; cpu_quota?: string; disk_quota?: string; log_max?: string; upload_max?: string };
+		options?: { memory?: LimitOption[]; cpu?: LimitOption[]; disk?: LimitOption[]; upload?: LimitOption[] };
 		note?: string;
 	};
 	type DeleteAction = { kind: 'delete'; name: string };
@@ -32,9 +32,12 @@
 	let memoryMax = $state('');
 	let cpuQuota = $state('');
 	let diskQuota = $state('');
+	let uploadMax = $state('');
+	let uploadCustom = $state('');
 	let memoryOpts = $state<LimitOption[]>([{ value: '', label: 'No limit' }]);
 	let cpuOpts = $state<LimitOption[]>([{ value: '', label: 'No limit' }]);
 	let diskOpts = $state<LimitOption[]>([{ value: '', label: 'No quota' }]);
+	let uploadOpts = $state<LimitOption[]>([{ value: '', label: 'No limit' }]);
 	let limitsNote = $state('');
 	let customMemory = $state('');
 	let customCPU = $state('');
@@ -70,10 +73,15 @@
 			memoryOpts = r.data.options?.memory ?? memoryOpts;
 			cpuOpts = r.data.options?.cpu ?? cpuOpts;
 			diskOpts = r.data.options?.disk ?? diskOpts;
+			uploadOpts = r.data.options?.upload ?? uploadOpts;
 			limitsNote = r.data.note ?? '';
 			memoryMax = r.data.limits?.memory_max ?? '';
 			cpuQuota = r.data.limits?.cpu_quota ?? '';
 			diskQuota = r.data.limits?.disk_quota || '10M';
+			uploadMax = r.data.limits?.upload_max ?? '';
+			uploadCustom =
+				uploadMax && !uploadOpts.some((o) => o.value.toLowerCase() === uploadMax.toLowerCase()) ? uploadMax : '';
+			if (uploadCustom) uploadMax = '';
 			customMemory = memoryMax && !memoryOpts.some((o) => o.value.toLowerCase() === memoryMax.toLowerCase()) ? memoryMax : '';
 			customCPU = cpuQuota && !cpuOpts.some((o) => o.value === cpuQuota) ? cpuQuota : '';
 			customDisk =
@@ -104,7 +112,8 @@
 				body: JSON.stringify({
 					memory_max: memoryMax,
 					cpu_quota: cpuQuota,
-					disk_quota: diskQuota
+					disk_quota: diskQuota,
+					upload_max: uploadCustom.trim() || uploadMax
 				})
 			});
 			if (!r.ok) {
@@ -222,6 +231,22 @@
 					{#if customCPU && cpuQuota === customCPU}
 						<small class="warn">Custom {customCPU} — pick a preset to change, or edit config.yaml.</small>
 					{/if}
+				</label>
+
+				<label class="wbr-field">
+					<span class="label"><Icon name="upload" size={15} /> Upload size</span>
+					<select class="wbr-input" bind:value={uploadMax}>
+						{#each uploadOpts as opt (opt.value || 'none')}
+							<option value={opt.value}>{opt.label}</option>
+						{/each}
+					</select>
+					<input
+						class="wbr-input"
+						bind:value={uploadCustom}
+						placeholder="Custom size, e.g. 2G"
+						spellcheck="false"
+					/>
+					<small class="hint">No limit lets a Node bundle through. A value caps one deploy upload for this site.</small>
 				</label>
 
 				<label class="wbr-field">

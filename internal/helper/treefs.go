@@ -236,7 +236,7 @@ func (o *Ops) CopyTree(domain, tree, from, to string) error {
 }
 
 // ExtractTreeArchive extracts a staged archive into destRel under an allowlisted tree.
-func (o *Ops) ExtractTreeArchive(domain, tree, archivePath, destRel, format string) (string, error) {
+func (o *Ops) ExtractTreeArchive(domain, tree, archivePath, destRel, format string, skip []string) (string, error) {
 	if err := denyLogsWrite(tree); err != nil {
 		return "", err
 	}
@@ -274,6 +274,7 @@ func (o *Ops) ExtractTreeArchive(domain, tree, archivePath, destRel, format stri
 	flatten := filepath.Clean(dest) == filepath.Clean(treeRoot)
 	if err := deploy.ExtractArchive(archivePath, dest, format, deploy.ExtractOptions{
 		FlattenSingleTopDir: flatten,
+		SkipPrefixes:        skip,
 	}); err != nil {
 		return "", err
 	}
@@ -281,7 +282,7 @@ func (o *Ops) ExtractTreeArchive(domain, tree, archivePath, destRel, format stri
 }
 
 // ExtractTreeArchiveRel extracts an archive that already lives under the tree.
-func (o *Ops) ExtractTreeArchiveRel(domain, tree, path, destRel, format string) (string, error) {
+func (o *Ops) ExtractTreeArchiveRel(domain, tree, path, destRel, format string, skip []string) (string, error) {
 	if err := denyLogsWrite(tree); err != nil {
 		return "", err
 	}
@@ -297,7 +298,7 @@ func (o *Ops) ExtractTreeArchiveRel(domain, tree, path, destRel, format string) 
 	if st.IsDir() {
 		return "", fmt.Errorf("path is a directory")
 	}
-	return o.ExtractTreeArchive(domain, tree, abs, destRel, format)
+	return o.ExtractTreeArchive(domain, tree, abs, destRel, format, skip)
 }
 
 func validateTreeArchivePath(domain, tree, archivePath string) error {

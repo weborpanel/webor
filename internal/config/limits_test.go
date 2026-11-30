@@ -49,6 +49,42 @@ func TestMemoryOptionsForHost(t *testing.T) {
 	}
 }
 
+func TestUploadMaxEmptyAndCustom(t *testing.T) {
+	got, err := config.CanonicalPanelLimits(config.Limits{DiskQuota: "10M"}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UploadMax != "" {
+		t.Fatalf("upload_max=%q", got.UploadMax)
+	}
+	got, err = config.CanonicalPanelLimits(config.Limits{DiskQuota: "10M", UploadMax: "2G"}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UploadMax != "2G" {
+		t.Fatalf("upload_max=%q", got.UploadMax)
+	}
+	if err := config.ValidateLimits(config.Limits{UploadMax: "huge"}); err == nil {
+		t.Fatal("expected invalid upload_max")
+	}
+}
+
+func TestPersistPaths(t *testing.T) {
+	if err := config.ValidatePersistPaths([]string{"uploads", "data/files"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.ValidatePersistPaths([]string{"../etc"}); err == nil {
+		t.Fatal("expected .. to fail")
+	}
+	if err := config.ValidatePersistPaths([]string{"/uploads"}); err == nil {
+		t.Fatal("expected absolute to fail")
+	}
+	got := config.NormalizePersistPaths([]string{" uploads ", "uploads", ""})
+	if len(got) != 1 || got[0] != "uploads" {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestCPUOptionsForHost(t *testing.T) {
 	opts := config.CPUOptionsForHost(2)
 	for _, o := range opts {

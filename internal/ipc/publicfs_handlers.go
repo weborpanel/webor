@@ -140,9 +140,9 @@ func makeExtractPublicArchive(ops *helper.Ops) HandlerFunc {
 			err  error
 		)
 		if strings.TrimSpace(args.Path) != "" {
-			dest, err = ops.ExtractTreeArchiveRel(args.Domain, tree, args.Path, args.Dest, args.Format)
+			dest, err = ops.ExtractTreeArchiveRel(args.Domain, tree, args.Path, args.Dest, args.Format, args.Skip)
 		} else {
-			dest, err = ops.ExtractTreeArchive(args.Domain, tree, args.ArchivePath, args.Dest, args.Format)
+			dest, err = ops.ExtractTreeArchive(args.Domain, tree, args.ArchivePath, args.Dest, args.Format, args.Skip)
 		}
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}

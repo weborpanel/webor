@@ -83,9 +83,10 @@ func TestDeployTokenAndCIProbe(t *testing.T) {
 	var ci struct {
 		OK     bool   `json:"ok"`
 		Type   string `json:"type"`
+		Arch   string `json:"arch"`
 		Routes []any  `json:"routes"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &ci); err != nil || !ci.OK || ci.Type != "app" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &ci); err != nil || !ci.OK || ci.Type != "app" || ci.Arch == "" {
 		t.Fatalf("ci body: %s", rec.Body.String())
 	}
 

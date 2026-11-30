@@ -21,6 +21,8 @@ const (
 type ExtractOptions struct {
 	// FlattenSingleTopDir lifts a lone top-level directory into dest (zip default).
 	FlattenSingleTopDir bool
+	// SkipPrefixes are directories relative to the deploy root that must not be written.
+	SkipPrefixes []string
 }
 
 // DetectArchiveFormat returns zip|tar|tar.gz from the file name, or "".
@@ -63,17 +65,34 @@ func ExtractTar(tarPath, destDir string, opt ExtractOptions) error {
 		return fmt.Errorf("open tar: %w", err)
 	}
 	defer f.Close()
-	if err := extractTarReader(tar.NewReader(f), destDir); err != nil {
+	names, err := scanTarNames(f)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		return err
+	}
+	top := ""
+	if opt.FlattenSingleTopDir {
+		top = soleTopDir(names)
+	}
+	if err := extractTarReader(tar.NewReader(f), destDir, opt.SkipPrefixes, top); err != nil {
 		return err
 	}
 	if opt.FlattenSingleTopDir {
-		return flattenSingleTopDir(destDir)
+		if err := flattenSingleTopDir(destDir, opt.SkipPrefixes); err != nil {
+			return err
+		}
 	}
-	return nil
+	return ensurePersistDirs(destDir, opt.SkipPrefixes)
 }
 
 // ExtractTarGz unpacks a gzip-compressed tar into destDir.
 func ExtractTarGz(path, destDir string, opt ExtractOptions) error {
+	names, err := scanTarGzNames(path)
+	if err != nil {
+		return err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open tar.gz: %w", err)
@@ -84,16 +103,54 @@ func ExtractTarGz(path, destDir string, opt ExtractOptions) error {
 		return fmt.Errorf("gzip: %w", err)
 	}
 	defer gz.Close()
-	if err := extractTarReader(tar.NewReader(gz), destDir); err != nil {
+	top := ""
+	if opt.FlattenSingleTopDir {
+		top = soleTopDir(names)
+	}
+	if err := extractTarReader(tar.NewReader(gz), destDir, opt.SkipPrefixes, top); err != nil {
 		return err
 	}
 	if opt.FlattenSingleTopDir {
-		return flattenSingleTopDir(destDir)
+		if err := flattenSingleTopDir(destDir, opt.SkipPrefixes); err != nil {
+			return err
+		}
 	}
-	return nil
+	return ensurePersistDirs(destDir, opt.SkipPrefixes)
 }
 
-func extractTarReader(tr *tar.Reader, destDir string) error {
+func scanTarNames(r io.Reader) ([]string, error) {
+	tr := tar.NewReader(r)
+	var names []string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return names, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("tar: %w", err)
+		}
+		names = append(names, hdr.Name)
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func scanTarGzNames(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open tar.gz: %w", err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("gzip: %w", err)
+	}
+	defer gz.Close()
+	return scanTarNames(gz)
+}
+
+func extractTarReader(tr *tar.Reader, destDir string, skip []string, top string) error {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return err
 	}
@@ -122,6 +179,14 @@ func extractTarReader(tr *tar.Reader, destDir string) error {
 		// Drop drive-like or nested absolute forms.
 		if strings.Contains(name, ":") {
 			return fmt.Errorf("tar entry invalid path: %q", hdr.Name)
+		}
+		if entrySkipped(name, skip, top) {
+			if hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA {
+				if _, err := io.Copy(io.Discard, tr); err != nil {
+					return err
+				}
+			}
+			continue
 		}
 		target := filepath.Join(destDir, name)
 		if !strings.HasPrefix(filepath.Clean(target)+string(filepath.Separator), destClean) &&

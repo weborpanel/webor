@@ -36,6 +36,7 @@
 		dir?: string;
 		unit?: string;
 		runtime?: { kind?: string; version?: string; command?: string };
+		persist?: string[];
 	};
 	type StaticRootInfo = {
 		path?: string;
@@ -64,6 +65,7 @@
 	let websocket = $state(true);
 	let stripPrefix = $state(false);
 	let spaFallback = $state(false);
+	let persistPaths = $state('');
 	let upload = $state<File | null>(null);
 	let artifactKind = $state<ArtifactKind>('binary');
 	let showPicker = $state(false);
@@ -152,6 +154,7 @@
 		websocket = b.websocket ?? true;
 		stripPrefix = b.strip_prefix ?? false;
 		spaFallback = b.spa_fallback ?? false;
+		persistPaths = (b.persist || []).join(', ');
 		const r = b.runtime;
 		if (r?.command) {
 			runtimeMode = 'custom';
@@ -316,7 +319,11 @@
 					paths: isRootPrefix ? [] : parseExtraPaths(extraPaths),
 					websocket,
 					strip_prefix: stripPrefix,
-					spa_fallback: spaFallback
+					spa_fallback: spaFallback,
+					persist: persistPaths
+						.split(',')
+						.map((p) => p.trim())
+						.filter(Boolean)
 				}
 			});
 			if (!r.ok) {
@@ -824,6 +831,19 @@
 										</span>
 									</label>
 								{/if}
+								<label class="wbr-field">
+									<span>Keep these folders</span>
+									<input
+										bind:value={persistPaths}
+										placeholder="uploads"
+										disabled={saving || busy}
+										spellcheck="false"
+									/>
+									<span class="hint">
+										Comma-separated directories, relative to this path. Deploy will not overwrite or delete them.
+										Example: <code>uploads</code>.
+									</span>
+								</label>
 								<button class="wbr-btn" type="submit" disabled={saving || busy}>
 									<Icon name="check" size={15} />
 									{saving ? 'Saving…' : 'Save settings'}

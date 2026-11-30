@@ -40,6 +40,7 @@ func (s *Server) handleGetSiteLimits(w http.ResponseWriter, r *http.Request) {
 			"memory": config.MemoryOptionsForHost(host.MemTotal),
 			"cpu":    config.CPUOptionsForHost(host.CPUCount),
 			"disk":   config.DiskOptionsForPanel(),
+			"upload": config.UploadOptions(),
 		},
 		"host": map[string]any{
 			"mem_total": host.MemTotal,
@@ -58,6 +59,7 @@ func (s *Server) handlePutSiteLimits(w http.ResponseWriter, r *http.Request) {
 		MemoryMax string `json:"memory_max"`
 		CPUQuota  string `json:"cpu_quota"`
 		DiskQuota string `json:"disk_quota"`
+		UploadMax string `json:"upload_max"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		s.writeErr(w, 400, "invalid json")
@@ -69,6 +71,7 @@ func (s *Server) handlePutSiteLimits(w http.ResponseWriter, r *http.Request) {
 		MemoryMax: strings.TrimSpace(body.MemoryMax),
 		CPUQuota:  strings.TrimSpace(body.CPUQuota),
 		DiskQuota: strings.TrimSpace(body.DiskQuota),
+		UploadMax: strings.TrimSpace(body.UploadMax),
 	}
 	canon, err := config.CanonicalPanelLimits(next, host.MemTotal, host.CPUCount)
 	if err != nil {

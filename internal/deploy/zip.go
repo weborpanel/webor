@@ -33,10 +33,22 @@ func ExtractZipOpts(zipPath, destDir string, opt ExtractOptions) error {
 		return err
 	}
 
+	names := make([]string, 0, len(r.File))
+	for _, f := range r.File {
+		names = append(names, f.Name)
+	}
+	top := ""
+	if opt.FlattenSingleTopDir {
+		top = soleTopDir(names)
+	}
+
 	destClean := filepath.Clean(destDir) + string(filepath.Separator)
 	var total int64
 	for _, f := range r.File {
 		name := filepath.Clean(f.Name)
+		if entrySkipped(f.Name, opt.SkipPrefixes, top) {
+			continue
+		}
 		if name == "." || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("zip entry escapes destination: %q", f.Name)
 		}
@@ -67,9 +79,11 @@ func ExtractZipOpts(zipPath, destDir string, opt ExtractOptions) error {
 	}
 
 	if opt.FlattenSingleTopDir {
-		return flattenSingleTopDir(destDir)
+		if err := flattenSingleTopDir(destDir, opt.SkipPrefixes); err != nil {
+			return err
+		}
 	}
-	return nil
+	return ensurePersistDirs(destDir, opt.SkipPrefixes)
 }
 
 func writeZipFile(f *zip.File, target string) error {
@@ -93,15 +107,22 @@ func writeZipFile(f *zip.File, target string) error {
 }
 
 // flattenSingleTopDir moves contents up when the zip had one root folder.
-func flattenSingleTopDir(destDir string) error {
+func flattenSingleTopDir(destDir string, ignore []string) error {
 	entries, err := os.ReadDir(destDir)
 	if err != nil {
 		return err
 	}
-	if len(entries) != 1 || !entries[0].IsDir() {
+	var candidates []os.DirEntry
+	for _, e := range entries {
+		if entrySkipped(e.Name(), ignore, "") {
+			continue
+		}
+		candidates = append(candidates, e)
+	}
+	if len(candidates) != 1 || !candidates[0].IsDir() {
 		return nil
 	}
-	top := filepath.Join(destDir, entries[0].Name())
+	top := filepath.Join(destDir, candidates[0].Name())
 	inner, err := os.ReadDir(top)
 	if err != nil {
 		return err

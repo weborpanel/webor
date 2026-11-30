@@ -1,1 +1,0 @@
-import{_t as e,gt as t,tt as n}from"./CYu8KkdZ.js";var r=new class{#e=e(null);get current(){return n(this.#e)}set current(e){t(this.#e,e,!0)}ask(e){return this.current?.resolve(!1),new Promise(t=>{this.current={...e,resolve:t}})}settle(e){let t=this.current;this.current=null,t?.resolve(e)}},i=e=>r.ask(e);export{r as n,i as t};

@@ -40,6 +40,8 @@ type SiteRoute struct {
 	WebSocket   bool         `yaml:"websocket,omitempty"`
 	Runtime     *SiteRuntime `yaml:"runtime,omitempty"`
 	StripPrefix bool         `yaml:"strip_prefix,omitempty"` // app only
+	// Persist lists directories kept across deploys (relative to the route deploy root).
+	Persist []string `yaml:"persist,omitempty"`
 }
 
 // NormalizeRoute fills defaults when the route is enabled.
@@ -47,6 +49,7 @@ func NormalizeRoute(r *SiteRoute) {
 	if r == nil || !r.Enabled {
 		return
 	}
+	r.Persist = NormalizePersistPaths(r.Persist)
 	r.Handler = strings.ToLower(strings.TrimSpace(r.Handler))
 	if r.Handler == "" {
 		if strings.TrimSpace(r.Exec) != "" || r.Port != 0 || r.Runtime != nil {
@@ -280,6 +283,9 @@ func ValidateSiteRoute(siteType string, r *SiteRoute) error {
 	NormalizeRoute(r)
 	if err := ValidateRouteName(r.Name); err != nil {
 		return fmt.Errorf("route.name: %w", err)
+	}
+	if err := ValidatePersistPaths(r.Persist); err != nil {
+		return fmt.Errorf("route.persist: %w", err)
 	}
 	if r.Handler != RouteHandlerStatic && r.Handler != RouteHandlerApp {
 		return fmt.Errorf("route.handler: invalid %q (want static or app)", r.Handler)

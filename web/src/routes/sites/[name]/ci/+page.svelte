@@ -22,7 +22,13 @@
 		expires_at?: string;
 	};
 
-	type RouteRow = { name?: string; path?: string; handler?: string; enabled?: boolean };
+	type RouteRow = {
+		name?: string;
+		path?: string;
+		handler?: string;
+		enabled?: boolean;
+		runtime?: { kind?: string };
+	};
 
 	let tokens = $state.raw<TokenRow[]>([]);
 	let backends = $state.raw<RouteRow[]>([]);
@@ -32,6 +38,8 @@
 	let expiresDays = $state(0);
 	let plaintext = $state('');
 	let panelHint = $state('https://panel.example.com');
+	let snippetCopied = $state(false);
+	let snippetCopyTimer: ReturnType<typeof setTimeout> | undefined;
 
 	let workflowSnippet = $derived.by(() => {
 		const lines = [
@@ -41,57 +49,63 @@
 			'    branches: [main]',
 			'jobs:',
 			'  deploy:',
-			'    runs-on: ubuntu-latest',
+			'    runs-on: ubuntu-22.04',
 			'    steps:',
-			'      - uses: actions/checkout@v4',
-			'      # build your artifact(s) here, then:'
+			'      - uses: actions/checkout@v4'
 		];
-		if (site.isApp) {
-			const rt = site.site?.runtime;
-			const kind = rt?.kind === 'node' ? 'node' : 'binary';
-			lines.push(
-				'      - uses: weborpanel/deploy-action@v1',
-				'        with:',
-				`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
-				`          token: \${{ secrets.WEBOR_TOKEN }}`,
-				`          site: ${site.name}`,
-				'          target: web',
-				`          path: ${kind === 'binary' ? 'bin/server' : './'}`
-			);
-			return lines.join('\n');
-		}
-		// New sites: deploy by route target (web = static files; app routes for processes).
-		lines.push(
-			'      - uses: weborpanel/deploy-action@v1',
+		const withBlock = [
 			'        with:',
 			`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
 			`          token: \${{ secrets.WEBOR_TOKEN }}`,
-			`          site: ${site.name}`,
+			`          site: ${site.name}`
+		];
+		if (site.isApp) {
+			const node = site.site?.runtime?.kind === 'node';
+			lines.push(
+				node
+					? '      - uses: weborpanel/node-action@v1'
+					: '      - uses: weborpanel/deploy-action@v1',
+				...withBlock,
+				'          target: web',
+				`          path: ${node ? '.' : 'bin/server'}`
+			);
+			return lines.join('\n');
+		}
+		// App routes first so a process is updated before the static catch-all.
+		for (const b of backends) {
+			if (!b.name || b.name === 'web' || b.handler === 'static') continue;
+			const node = b.runtime?.kind === 'node';
+			lines.push(
+				node
+					? `      # ${b.path || '/'} → ${b.name}: node-action installs and builds this directory`
+					: `      # serving path ${b.path || '/'} → target ${b.name}`,
+				node
+					? '      - uses: weborpanel/node-action@v1'
+					: '      - uses: weborpanel/deploy-action@v1',
+				...withBlock,
+				`          target: ${b.name}`,
+				`          path: ${node ? `./${b.name}` : 'bin/server'}`
+			);
+		}
+		lines.push(
+			'      - uses: weborpanel/deploy-action@v1',
+			...withBlock,
 			'          target: web',
 			'          path: dist'
 		);
-		for (const b of backends) {
-			if (!b.name || b.name === 'web' || b.handler === 'static') continue;
-			lines.push(
-				`      # serving path ${b.path || '/'} → target ${b.name}`,
-				'      - uses: weborpanel/deploy-action@v1',
-				'        with:',
-				`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
-				`          token: \${{ secrets.WEBOR_TOKEN }}`,
-				`          site: ${site.name}`,
-				`          target: ${b.name}`,
-				'          path: ./api-build'
-			);
-		}
 		return lines.join('\n');
 	});
 
 	let snippetHint = $derived(
 		site.isApp
-			? 'Grandfathered app site — target web'
-			: backends.some((b) => b.handler === 'app')
-				? 'target web + app route target(s)'
-				: 'target: web (add serving paths for more targets)'
+			? site.site?.runtime?.kind === 'node'
+				? 'Node app — node-action builds on ubuntu-22.04, then deploys target web'
+				: 'Grandfathered app site — target web'
+			: backends.some((b) => b.runtime?.kind === 'node')
+				? 'Node routes use node-action. Static files use deploy-action with path dist.'
+				: backends.some((b) => b.handler === 'app')
+					? 'target web + app route target(s)'
+					: 'target: web (add serving paths for more targets)'
 	);
 
 	async function loadTokens() {
@@ -122,6 +136,45 @@
 			}
 		} catch {
 			/* non-fatal */
+		}
+	}
+
+	function fallbackCopy(text: string) {
+		const ta = document.createElement('textarea');
+		ta.value = text;
+		ta.setAttribute('readonly', '');
+		ta.setAttribute('aria-hidden', 'true');
+		ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+		document.body.appendChild(ta);
+		ta.focus();
+		ta.select();
+		ta.setSelectionRange(0, text.length);
+		let ok = false;
+		try {
+			ok = document.execCommand('copy');
+		} finally {
+			document.body.removeChild(ta);
+		}
+		if (!ok) throw new Error('execCommand copy failed');
+	}
+
+	async function copySnippet() {
+		const text = workflowSnippet;
+		if (!text) {
+			toasts.error('Nothing to copy');
+			return;
+		}
+		try {
+			if (navigator.clipboard?.writeText && window.isSecureContext) {
+				await navigator.clipboard.writeText(text);
+			} else {
+				fallbackCopy(text);
+			}
+			snippetCopied = true;
+			clearTimeout(snippetCopyTimer);
+			snippetCopyTimer = setTimeout(() => (snippetCopied = false), 1500);
+		} catch {
+			toasts.error('Could not copy to clipboard');
 		}
 	}
 
@@ -201,7 +254,7 @@
 
 <section class="ci">
 	<p class="lead wbr-muted">
-		Mint a site-scoped token for GitHub Actions. CI never creates sites or serving paths — set those up in the
+		Mint a site-scoped token for GitHub Actions. Deploy never creates sites or serving paths — set those up in the
 		panel first, then ship artifacts with <code>weborpanel/deploy-action</code>.
 	</p>
 
@@ -270,8 +323,13 @@
 		</Card>
 
 		<Card title="Workflow snippet" description={snippetHint}>
+			{#snippet actions()}
+				<button type="button" class="wbr-btn wbr-btn-ghost sm" onclick={copySnippet}>
+					<Icon name={snippetCopied ? 'check' : 'copy'} size={15} />
+					{snippetCopied ? 'Copied' : 'Copy snippet'}
+				</button>
+			{/snippet}
 			<pre class="snippet">{workflowSnippet}</pre>
-			<CopyField label="workflow" value={workflowSnippet} />
 			<ul class="notes wbr-muted">
 				<li><code>target: web</code> — static files into <code>public/</code> (or whole-host app on legacy sites)</li>
 				<li>
