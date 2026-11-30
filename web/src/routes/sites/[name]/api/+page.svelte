@@ -37,8 +37,14 @@
 		unit?: string;
 		runtime?: { kind?: string; version?: string; command?: string };
 	};
+	type StaticRootInfo = {
+		path?: string;
+		dir?: string;
+		serving?: boolean;
+	};
 
 	let backends = $state.raw<RouteInfo[]>([]);
+	let staticRoot = $state.raw<StaticRootInfo | null>(null);
 	let selectedId = $state('');
 	let loading = $state(true);
 	let loadError = $state('');
@@ -69,8 +75,12 @@
 	let selected = $derived(backends.find((b) => b.name === selectedId) ?? null);
 	let isNode = $derived(runtimeMode === 'node' || runtimeMode === 'custom');
 	let atCap = $derived(backends.length >= MAX_BACKENDS);
-	let isRootSelected = $derived((selected?.path || '') === '/');
+	let isStaticSelected = $derived((selected?.handler ?? 'app') === 'static');
+	let isRootSelected = $derived(
+		(selected?.path || '') === '/' && (selected?.handler ?? 'app') === 'app'
+	);
 	let isRootPrefix = $derived((prefix.trim() || '/api') === '/');
+	let staticRootDir = $derived(staticRoot?.dir || 'public/');
 	let selectedPublicUrl = $derived.by(() => {
 		const p = (selected?.path || '/api').replace(/\/$/, '') || '';
 		return p === '' || p === '/' ? `https://${site.name}` : `https://${site.name}${p}`;
@@ -93,7 +103,12 @@
 		return mode === 'binary' ? 'binary' : 'zip';
 	}
 
+	function isStaticRoute(b: RouteInfo | null | undefined): boolean {
+		return (b?.handler ?? 'app') === 'static';
+	}
+
 	function runtimeBadge(b: RouteInfo): string {
+		if (isStaticRoute(b)) return 'static';
 		const r = b.runtime;
 		if (r?.command) return 'custom';
 		if (r?.kind === 'node') return 'node';
@@ -166,7 +181,7 @@
 		loading = true;
 		try {
 			const [br, vers] = await Promise.all([
-				request<{ routes?: RouteInfo[] }>(site.path('/routes')),
+				request<{ routes?: RouteInfo[]; static_root?: StaticRootInfo }>(site.path('/routes')),
 				request<{ versions?: { id: string; label: string }[] }>('/api/runtimes/node')
 			]);
 			if (vers.ok) nodeChoices = vers.data.versions ?? [];
@@ -175,14 +190,15 @@
 				return;
 			}
 			loadError = '';
-			// Process paths only — static catch-all "web" is Files, not Serving paths.
+			staticRoot = br.data.static_root ?? null;
+			// Process paths only — require handler app (static catch-all belongs under Files).
 			backends = (br.data.routes ?? []).filter(
-				(b) => b.enabled !== false && b.name && (b.handler ?? 'app') !== 'static'
+				(b) => b.enabled !== false && b.name && b.handler === 'app'
 			);
 			if (backends.length === 0) {
 				selectedId = '';
 				syncForm(null);
-				showAdd = true;
+				// Keep calm static-files status; wizard only after Add path.
 			} else {
 				const keep = backends.find((b) => b.name === selectedId);
 				selectRoute(keep?.name || backends[0].name || '');
@@ -383,7 +399,7 @@
 {:else}
 	<Card
 		title="Serving paths"
-		description={`Map URL paths to Linux binaries or Node processes. Each path is its own process. Webor injects PORT and proxies traffic. At most ${MAX_BACKENDS} per site. Static files at / are Files, not a serving path.`}
+		description={`Serving paths are for processes (at most ${MAX_BACKENDS} per site). Site root / already serves public/.`}
 	>
 		{#snippet actions()}
 			<button
@@ -398,25 +414,42 @@
 		{/snippet}
 
 		<p class="card-hint">
-			Each path has a folder under <code>apis/</code>. Read <code>PORT</code> from the environment, or ship with
+			Each process path has a folder under <code>apis/</code>. Read <code>PORT</code> from the environment, or ship with
 			<code>kind: api</code> and the path’s <code>target</code>.
 		</p>
 
 		{#if loadError}<p class="wbr-error">{loadError}</p>{/if}
 
-		{#if loading && backends.length === 0}
+		{#if loading && backends.length === 0 && !showAdd}
 			<Skeleton lines={4} />
-		{:else if showAdd || backends.length === 0}
-			{#if backends.length > 0}
-				<button
-					type="button"
-					class="wbr-btn wbr-btn-ghost sm back-list"
-					disabled={busy}
-					onclick={() => (showAdd = false)}
-				>
-					<Icon name="chevronLeft" size={14} /> Back to list
-				</button>
-			{/if}
+		{:else if backends.length === 0 && !showAdd}
+			<div class="static-status">
+				<h2 class="static-title">Serving static files</h2>
+				<p class="card-hint static-body">
+					Root <code>/</code> serves files from <code>{staticRootDir}</code>. Manage files under Files. Add
+					a path only if you need a Node or binary process.
+				</p>
+				<div class="static-actions">
+					<a class="wbr-btn wbr-btn-ghost sm" href={site.href('/files')}>
+						<Icon name="folder" size={14} />
+						Files
+					</a>
+					<button type="button" class="wbr-btn sm" disabled={busy} onclick={() => (showAdd = true)}>
+						<Icon name="plus" size={14} />
+						Add path
+					</button>
+				</div>
+			</div>
+		{:else if showAdd}
+			<button
+				type="button"
+				class="wbr-btn wbr-btn-ghost sm back-list"
+				disabled={busy}
+				onclick={() => (showAdd = false)}
+			>
+				<Icon name="chevronLeft" size={14} />
+				{backends.length > 0 ? 'Back to list' : 'Back'}
+			</button>
 			<ApiSetupWizard
 				{nodeChoices}
 				ondone={(id) => void onWizardDone(id)}
@@ -451,7 +484,9 @@
 										<strong>{b.path || '/api'}</strong>
 										<span class="badges">
 											<span class="wbr-badge neutral">{runtimeBadge(b)}</span>
-											{#if b.active}
+											{#if isStaticRoute(b)}
+												<span class="wbr-badge ok">serving</span>
+											{:else if b.active}
 												<span class="wbr-badge ok">running</span>
 											{:else}
 												<span class="wbr-badge warn">stopped</span>
@@ -470,7 +505,9 @@
 							<div class="title-block">
 								<h2 class="path-title">{selected.path || '/api'}</h2>
 								<div class="badges">
-									{#if selected.active}
+									{#if isStaticSelected}
+										<span class="wbr-badge ok">serving</span>
+									{:else if selected.active}
 										<span class="wbr-badge ok">running</span>
 									{:else}
 										<span class="wbr-badge warn">stopped</span>
@@ -488,25 +525,27 @@
 									{/if}
 								</p>
 							</div>
-							<div class="acts">
-								<button
-									class="wbr-btn wbr-btn-ghost sm"
-									type="button"
-									disabled={busy || saving || savingRun || deploying || restarting}
-									onclick={() => void restartSelected()}
-								>
-									<Icon name="refresh" size={13} />
-									{restarting ? 'Restarting…' : 'Restart'}
-								</button>
-								<button
-									class="wbr-btn-danger sm"
-									type="button"
-									disabled={busy || saving || savingRun || deploying || restarting}
-									onclick={detach}
-								>
-									<Icon name="trash" size={13} /> Remove
-								</button>
-							</div>
+							{#if !isStaticSelected}
+								<div class="acts">
+									<button
+										class="wbr-btn wbr-btn-ghost sm"
+										type="button"
+										disabled={busy || saving || savingRun || deploying || restarting}
+										onclick={() => void restartSelected()}
+									>
+										<Icon name="refresh" size={13} />
+										{restarting ? 'Restarting…' : 'Restart'}
+									</button>
+									<button
+										class="wbr-btn-danger sm"
+										type="button"
+										disabled={busy || saving || savingRun || deploying || restarting}
+										onclick={detach}
+									>
+										<Icon name="trash" size={13} /> Remove
+									</button>
+								</div>
+							{/if}
 						</header>
 
 						{#if isRootSelected}
@@ -518,6 +557,18 @@
 							</div>
 						{/if}
 
+						{#if isStaticSelected}
+							<div class="pane static-detail">
+								<p class="pane-hint">
+									This path serves static files from <code>public/</code>. It is not a process — manage
+									files under Files.
+								</p>
+								<a class="wbr-btn sm" href={site.href('/files')}>
+									<Icon name="folder" size={14} />
+									Go to Files
+								</a>
+							</div>
+						{:else}
 						<div class="detail-tabs" role="tablist" aria-label="Path details">
 							<button
 								type="button"
@@ -749,6 +800,7 @@
 								{/key}
 							</section>
 						{/if}
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -762,6 +814,33 @@
 		font-size: 0.82rem;
 		color: var(--muted);
 		line-height: 1.45;
+	}
+
+	.static-status {
+		display: grid;
+		gap: 0.65rem;
+		padding: 0.35rem 0 0.25rem;
+	}
+
+	.static-title {
+		margin: 0;
+		font-size: 1.05rem;
+		font-weight: 700;
+	}
+
+	.static-body {
+		margin: 0;
+		max-width: 36rem;
+	}
+
+	.static-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.static-detail {
+		padding-top: 0.15rem;
 	}
 
 	.back-list {

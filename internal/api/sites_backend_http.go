@@ -87,7 +87,33 @@ func (s *Server) handleListBackends(w http.ResponseWriter, r *http.Request) {
 		active := s.httpBackendActive(name, b.Name)
 		list = append(list, backendView(name, &b, active))
 	}
-	s.writeJSON(w, 200, map[string]any{"ok": true, "routes": list})
+	out := map[string]any{"ok": true, "routes": list}
+	// Hint for UI empty state: default site root files (not a process path).
+	for _, r := range site.EnabledRoutes() {
+		cp := r
+		config.NormalizeRoute(&cp)
+		if cp.Handler != config.RouteHandlerStatic {
+			continue
+		}
+		for _, p := range cp.RoutePathPrefixes() {
+			if p == "/" {
+				dir := strings.TrimSpace(cp.Dir)
+				if dir == "" {
+					dir = "public"
+				}
+				out["static_root"] = map[string]any{
+					"path":    "/",
+					"dir":     dir,
+					"serving": true,
+				}
+				break
+			}
+		}
+		if _, ok := out["static_root"]; ok {
+			break
+		}
+	}
+	s.writeJSON(w, 200, out)
 }
 
 func (s *Server) handleCreateBackend(w http.ResponseWriter, r *http.Request) {

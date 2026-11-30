@@ -100,12 +100,16 @@ func TestDeleteStaticCatchAllRejected(t *testing.T) {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
 	}
 	var body struct {
-		Routes []any `json:"routes"`
+		Routes     []any          `json:"routes"`
+		StaticRoot map[string]any `json:"static_root"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
 	if len(body.Routes) != 0 {
 		t.Fatalf("static catch-all should not appear in serving paths: %s", rec.Body.String())
+	}
+	if body.StaticRoot["dir"] != "public" || body.StaticRoot["serving"] != true {
+		t.Fatalf("static_root hint: %s", rec.Body.String())
 	}
 }
