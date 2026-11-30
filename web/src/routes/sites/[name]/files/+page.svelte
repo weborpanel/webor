@@ -203,7 +203,7 @@
 			cwd = path;
 			entries = [...(r.data.entries || [])].sort((a, b) => {
 				if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-				return a.name.localeCompareb.name;
+				return a.name.localeCompare(b.name);
 			});
 			if (opts?.replaceUrl) syncUrl(nextTree, path, true);
 			else if (opts?.pushUrl) syncUrl(nextTree, path, false);
