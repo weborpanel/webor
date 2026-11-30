@@ -18,6 +18,7 @@
 | Doc | Description |
 | --- | --- |
 | [plan.md](plan.md) | Development plan and milestones |
+| [plans/routes-and-deploy-targets.md](plans/routes-and-deploy-targets.md) | Routes model and deploy targets |
 | [vps-checklist.md](vps-checklist.md) | Live VPS rehearsal checklist |
 | [SECURITY.md](../SECURITY.md) | Vulnerability reporting |
 

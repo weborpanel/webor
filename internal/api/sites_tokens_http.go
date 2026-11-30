@@ -119,39 +119,31 @@ func (s *Server) handleSiteCI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	type backendCI struct {
-		ID     string `json:"id"`
-		Prefix string `json:"prefix,omitempty"`
-		Exec   string `json:"exec,omitempty"`
+	type routeCI struct {
+		Name    string `json:"name"`
+		Handler string `json:"handler"`
+		Path    string `json:"path,omitempty"`
+		Exec    string `json:"exec,omitempty"`
 	}
-	var backends []backendCI
-	for i := range site.Backends {
-		b := site.Backends[i]
+	var routes []routeCI
+	for i := range site.Routes {
+		b := site.Routes[i]
 		if !b.Enabled {
 			continue
 		}
-		config.NormalizeBackend(&b)
-		backends = append(backends, backendCI{ID: b.ID, Prefix: b.Prefix, Exec: b.Exec})
+		config.NormalizeRoute(&b)
+		routes = append(routes, routeCI{Name: b.Name, Handler: b.Handler, Path: b.Path, Exec: b.Exec})
 	}
-	if backends == nil {
-		backends = []backendCI{}
-	}
-
-	suggested := "static"
-	if site.Type == config.SiteTypeApp {
-		suggested = "binary"
-		if site.HasNodeRuntime() {
-			suggested = "node"
-		}
+	if routes == nil {
+		routes = []routeCI{}
 	}
 
 	s.writeJSON(w, 200, map[string]any{
-		"ok":             true,
-		"name":           site.Name,
-		"type":           site.Type,
-		"exec":           site.Exec,
-		"runtime":        runtimeView(site.Runtime),
-		"backends":       backends,
-		"suggested_kind": suggested,
+		"ok":      true,
+		"name":    site.Name,
+		"type":    site.Type,
+		"exec":    site.Exec,
+		"runtime": runtimeView(site.Runtime),
+		"routes":  routes,
 	})
 }

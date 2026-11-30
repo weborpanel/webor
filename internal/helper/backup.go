@@ -405,10 +405,10 @@ func (o *Ops) BackupRestore(ctx context.Context, args BackupRestoreArgs) error {
 						}
 					}
 				}
-				for _, b := range site.EnabledBackends() {
+				for _, b := range site.AppRoutes() {
 					if b.HasNodeRuntime() && b.Runtime != nil && strings.TrimSpace(b.Runtime.Command) == "" {
 						if _, err := o.EnsureNodeRuntime(ctx, b.Runtime.Version); err != nil {
-							return fmt.Errorf("ensure node for backend %s/%s: %w", name, b.ID, err)
+							return fmt.Errorf("ensure node for backend %s/%s: %w", name, b.Name, err)
 						}
 					}
 					if _, err := o.EnsureHTTPBackend(site, b); err != nil {

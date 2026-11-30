@@ -44,25 +44,25 @@ func (o *Ops) ensureSiteRuntimeDir(domain string) error {
 }
 
 // EnsureHTTPBackend writes the systemd unit and enables it for one static-site backend.
-func (o *Ops) EnsureHTTPBackend(site config.Site, backend config.SiteBackend) (*EnsureHTTPBackendResult, error) {
+func (o *Ops) EnsureHTTPBackend(site config.Site, backend config.SiteRoute) (*EnsureHTTPBackendResult, error) {
 	if !backend.Enabled {
 		return nil, fmt.Errorf("backend not enabled")
 	}
-	config.NormalizeBackend(&backend)
+	config.NormalizeRoute(&backend)
 	if err := o.CreateSiteUser(site.Name); err != nil {
 		return nil, err
 	}
 	if err := o.ensureSiteRuntimeDir(site.Name); err != nil {
 		return nil, err
 	}
-	if err := sites.EnsureAPIsDir(site.Name, backend.ID); err != nil {
+	if err := sites.EnsureAPIsDir(site.Name, backend.Name); err != nil {
 		return nil, fmt.Errorf("apis dir: %w", err)
 	}
 	unit, body, err := systemd.RenderHTTPBackendUnit(site, backend)
 	if err != nil {
 		return nil, err
 	}
-	_ = logging.EnsureSiteStreamFile(site.Name, logging.APIStream(backend.ID))
+	_ = logging.EnsureSiteStreamFile(site.Name, logging.APIStream(backend.Name))
 	if err := o.WriteUnitFile(site.Name, unit, body); err != nil {
 		return nil, err
 	}
@@ -72,7 +72,7 @@ func (o *Ops) EnsureHTTPBackend(site config.Site, backend config.SiteBackend) (*
 		return nil, fmt.Errorf("enable %s: %w (%s)", unit, err, strings.TrimSpace(string(out)))
 	}
 	_ = o.SystemctlStart(unit)
-	return &EnsureHTTPBackendResult{Unit: unit, Port: backend.Port, ID: backend.ID}, nil
+	return &EnsureHTTPBackendResult{Unit: unit, Port: backend.Port, ID: backend.Name}, nil
 }
 
 // RemoveHTTPBackend stops and removes the backend unit for a domain + backend id.

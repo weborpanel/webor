@@ -49,16 +49,17 @@ func TestResolveAppExecNode(t *testing.T) {
 }
 
 func TestResolveBackendExecBinaryArgs(t *testing.T) {
-	backend := config.SiteBackend{
-		ID:      "api",
+	backend := config.SiteRoute{
+		Name:      "api",
 		Enabled: true,
+		Handler: config.RouteHandlerApp,
 		Exec:    "./server --verbose",
 		Port:    20022,
 	}
 	got, err := systemd.ResolveBackendExec(config.Site{
 		Name:     "static.example.com",
 		Type:     config.SiteTypeStatic,
-		Backends: []config.SiteBackend{backend},
+		Routes: []config.SiteRoute{backend},
 	}, backend, "")
 	if err != nil {
 		t.Fatal(err)
@@ -70,9 +71,10 @@ func TestResolveBackendExecBinaryArgs(t *testing.T) {
 }
 
 func TestResolveBackendExecNode(t *testing.T) {
-	backend := config.SiteBackend{
-		ID:      "api",
+	backend := config.SiteRoute{
+		Name:      "api",
 		Enabled: true,
+		Handler: config.RouteHandlerApp,
 		Exec:    "server.js",
 		Port:    20021,
 		Runtime: &config.SiteRuntime{
@@ -83,7 +85,7 @@ func TestResolveBackendExecNode(t *testing.T) {
 	got, err := systemd.ResolveBackendExec(config.Site{
 		Name:     "static.example.com",
 		Type:     config.SiteTypeStatic,
-		Backends: []config.SiteBackend{backend},
+		Routes: []config.SiteRoute{backend},
 	}, backend, "/var/lib/webor/runtimes/node/v22.14.0/bin/node")
 	if err != nil {
 		t.Fatal(err)

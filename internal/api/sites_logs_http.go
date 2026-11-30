@@ -58,8 +58,8 @@ func (s *Server) handleSiteLogs(w http.ResponseWriter, r *http.Request) {
 
 	var apiIDs []string
 	if sel == "apis" {
-		for _, b := range site.EnabledBackends() {
-			apiIDs = append(apiIDs, b.ID)
+		for _, b := range site.AppRoutes() {
+			apiIDs = append(apiIDs, b.Name)
 		}
 		if len(apiIDs) == 0 {
 			s.writeErr(w, 400, "no APIs configured")

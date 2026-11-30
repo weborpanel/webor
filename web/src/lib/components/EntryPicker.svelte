@@ -54,9 +54,9 @@
 			list.sort((a, b) => {
 				if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
 				const ap = isPreferred(a.name) ? 0 : 1;
-				const bp = isPreferred(b.name) ? 0 : 1;
+				const bp = isPreferredb.name ? 0 : 1;
 				if (ap !== bp) return ap - bp;
-				return a.name.localeCompare(b.name);
+				return a.name.localeCompareb.name;
 			});
 			entries = list;
 		} catch (e) {

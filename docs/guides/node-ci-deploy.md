@@ -4,9 +4,9 @@ Webor runs `node <entry>` with a managed or custom Node binary (decisions 0007 /
 
 For **pushing builds to a public S3 bucket** and (planned) **Deploy from URL**, see [deploy-url-s3.md](./deploy-url-s3.md) and [decision 0008](../decisions/0008-deploy-url-s3.md).
 
-**New sites:** create a domain, then add a **serving path** (setup wizard Static+API or SSR, or Serving paths → Add path). Ship with `kind: api` + `backend-id` ([decision 0013](../decisions/0013-serving-paths-onboarding.md)).
+**New sites:** create a domain, then add a **serving path** (setup wizard Static+API or SSR, or Serving paths → Add path). Ship with required **`target`** ([decision 0013](../decisions/0013-serving-paths-onboarding.md), [routes plan](../plans/routes-and-deploy-targets.md)).
 
-Legacy **`type: app`** sites still use Deploy + `kind: node` / `binary`.
+Legacy **`type: app`** sites still use `target: web`.
 
 ## Panel setup (recommended)
 
@@ -39,12 +39,11 @@ jobs:
           panel-url: ${{ vars.WEBOR_PANEL_URL }}
           token: ${{ secrets.WEBOR_TOKEN }}
           site: example.com
-          kind: api
-          backend-id: api
+          target: api
           path: ./
 ```
 
-For SSR with path `/`, use the stub id (often `root`) as `backend-id`. The Action probes the site first (fails if missing). Do not auto-create the site from CI.
+For SSR with path `/`, use `target: web`. The Action probes the site first (fails if missing). Do not auto-create the site from CI.
 
 ## What fails
 

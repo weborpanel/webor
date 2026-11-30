@@ -52,14 +52,14 @@ func BuildManifest(cfg *config.Config, hostname, weborVersion string) Manifest {
 	}
 	for _, s := range cfg.Sites {
 		site := s
-		config.NormalizeSiteBackends(&site)
+		config.NormalizeSiteRoutes(&site)
 		ms := ManifestSite{
 			Name:   site.Name,
 			Parent: site.Parent,
 			Type:   site.Type,
 			Cache:  site.Cache,
 		}
-		if len(site.EnabledBackends()) > 0 {
+		if len(site.AppRoutes()) > 0 {
 			ms.Backend = true
 		}
 		for _, db := range site.Databases {

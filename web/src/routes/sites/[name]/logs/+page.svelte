@@ -8,9 +8,9 @@
 	const site = getSite();
 
 	type Stream = { value: string; label: string };
-	type BackendInfo = { id?: string; prefix?: string; enabled?: boolean };
+	type RouteInfo = { name?: string; path?: string; handler?: string; enabled?: boolean };
 
-	let apiBackends = $state.raw<BackendInfo[]>([]);
+	let apiRoutes = $state.raw<RouteInfo[]>([]);
 	let ready = $state(false);
 
 	/** Match Go logging.StreamSlug so picker values align with on-disk stream names. */
@@ -27,28 +27,28 @@
 			list.push({ value: 'app', label: site.socketProxy ? 'Proxyd' : 'App' });
 			if (site.socketProxy) list.push({ value: 'backend', label: 'Backend' });
 		}
-		const apis = apiBackends.filter((b) => b.enabled !== false && b.id);
+		const apis = apiRoutes.filter((b) => b.enabled !== false && b.name);
 		for (const b of apis) {
-			list.push({ value: `api-${streamSlug(b.id!)}`, label: `API · ${b.prefix || b.id}` });
+			list.push({ value: `api-${streamSlug(b.name!)}`, label: `API · ${b.path || b.name}` });
 		}
 		for (const c of site.cron) list.push({ value: `cron-${streamSlug(c)}`, label: `Cron · ${c}` });
 		for (const j of site.jobs) list.push({ value: `job-${streamSlug(j)}`, label: `Job · ${j}` });
 		return list;
 	});
 
-	async function loadBackends() {
+	async function loadRoutes() {
 		if (site.isApp) return;
 		try {
-			const r = await request<{ backends?: BackendInfo[] }>(site.path('/backends'));
-			if (r.ok) apiBackends = r.data.backends ?? [];
+			const r = await request<{ routes?: RouteInfo[] }>(site.path('/routes'));
+			if (r.ok) apiRoutes = r.data.routes ?? [];
 		} catch {
-			apiBackends = [];
+			apiRoutes = [];
 		}
 	}
 
 	onMount(() => {
 		void (async () => {
-			await loadBackends();
+			await loadRoutes();
 			ready = true;
 		})();
 	});

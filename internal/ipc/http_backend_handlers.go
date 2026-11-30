@@ -27,22 +27,23 @@ func makeEnsureHTTPBackend(ops *helper.Ops) HandlerFunc {
 		if err := ValidateEnsureHTTPBackendArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		backend := config.SiteBackend{
-			ID:        backendIDOrDefault(args.ID),
-			Enabled:   true,
-			Prefix:    args.Prefix,
+		backend := config.SiteRoute{
+			Name:      backendIDOrDefault(args.ID),
+			Handler:  config.RouteHandlerApp,
+			Enabled:  true,
+			Path:     args.Prefix,
 			Paths:     args.Paths,
 			WebSocket: args.WebSocket,
 			Exec:      args.Exec,
 			Port:      args.Port,
 			Runtime:   args.Runtime,
 		}
-		config.NormalizeBackend(&backend)
+		config.NormalizeRoute(&backend)
 		site := config.Site{
 			Name:     args.Domain,
 			Type:     config.SiteTypeStatic,
 			Limits:   args.Limits,
-			Backends: []config.SiteBackend{backend},
+			Routes: []config.SiteRoute{backend},
 		}
 		res, err := ops.EnsureHTTPBackend(site, backend)
 		if err != nil {

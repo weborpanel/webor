@@ -65,7 +65,7 @@ sites:
 - **HTTPS:** `https: true` is set by the panel after a green DNS checklist, not by hand-editing on a live box unless you know you will reload Caddy.
 - **Backups:** repository credentials and schedule live in helper state / secrets, not as a full dump in this YAML sketch. Configure from Panel → Backups. Optional `backup.include_logs: true` stages site `logs/` and `/var/log/webor` (default off).
 - **Logs:** site streams live under `/srv/sites/<domain>/logs/`; backup runs under `/var/log/webor/backup.log`. `limits.log_max` is the active-file size threshold for rotation (see site Logs UI and host Logs).
-- **HTTP API backends** (path `/api` or whole-host) are managed from the site **API** tab; units bind `PORT`/`HOST` injected by Webor.
+- **Routes** (`routes:` — static files and/or app processes) are managed from **Serving paths**; app units bind `PORT`/`HOST` injected by Webor. See [routes plan](plans/routes-and-deploy-targets.md).
 
 ## Related
 

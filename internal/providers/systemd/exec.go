@@ -50,21 +50,24 @@ func ResolveTaskExec(domain, execRaw string, runtime *config.SiteRuntime, nodeBi
 	return resolveNodeExec(domain, workDir, execRaw, runtime, nodeBinOverride)
 }
 
-// ResolveBackendExec builds ExecStart for one static-site HTTP backend under apis/<id>/.
-func ResolveBackendExec(site config.Site, backend config.SiteBackend, nodeBinOverride string) (AppExec, error) {
-	if !backend.Enabled {
-		return AppExec{}, fmt.Errorf("site %s: backend not enabled", site.Name)
+// ResolveBackendExec builds ExecStart for one app route under apis/<name>/.
+func ResolveBackendExec(site config.Site, route config.SiteRoute, nodeBinOverride string) (AppExec, error) {
+	if !route.Enabled {
+		return AppExec{}, fmt.Errorf("site %s: route not enabled", site.Name)
 	}
-	config.NormalizeBackend(&backend)
-	execRaw := strings.TrimSpace(backend.Exec)
+	config.NormalizeRoute(&route)
+	if route.Handler != config.RouteHandlerApp {
+		return AppExec{}, fmt.Errorf("site %s: route %s is not an app handler", site.Name, route.Name)
+	}
+	execRaw := strings.TrimSpace(route.Exec)
 	if execRaw == "" {
-		return AppExec{}, fmt.Errorf("site %s backend %s: exec is required", site.Name, backend.ID)
+		return AppExec{}, fmt.Errorf("site %s route %s: exec is required", site.Name, route.Name)
 	}
-	apiRoot := sites.APIs(site.Name, backend.ID)
-	if !backend.HasNodeRuntime() {
+	apiRoot := sites.APIs(site.Name, route.Name)
+	if !route.HasNodeRuntime() {
 		return resolveBinaryExec(apiRoot, execRaw)
 	}
-	return resolveNodeExec(site.Name, apiRoot, execRaw, backend.Runtime, nodeBinOverride)
+	return resolveNodeExec(site.Name, apiRoot, execRaw, route.Runtime, nodeBinOverride)
 }
 
 func resolveBinaryExec(workDir, execRaw string) (AppExec, error) {

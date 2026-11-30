@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -99,49 +100,108 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 		}
 		switch site.Type {
 		case config.SiteTypeStatic:
-			rootName := site.Root
-			if rootName == "" {
-				rootName = "public"
+			config.NormalizeSiteRoutes(&site)
+			// Specificity: longer prefixes before "/". App routes with ports first, then static.
+			type routeSpec struct {
+				r     config.SiteRoute
+				prefs []string
+				whole bool
 			}
-			fsRoot := filepath.Join(sites.Root(site.Name), rootName)
-
-			backendWholeHost := false
-			for i := range site.Backends {
-				b := &site.Backends[i]
-				if !b.Enabled || b.Port <= 0 {
+			var specs []routeSpec
+			appOwnsHost := false
+			for i := range site.Routes {
+				r := site.Routes[i]
+				if !r.Enabled {
 					continue
 				}
-				config.NormalizeBackend(b)
-				prefixes := b.BackendPathPrefixes()
+				config.NormalizeRoute(&r)
+				prefs := r.RoutePathPrefixes()
 				whole := false
-				for _, p := range prefixes {
+				for _, p := range prefs {
 					if p == "/" {
 						whole = true
-						backendWholeHost = true
 						break
 					}
 				}
-				proxy := reverseProxyHandler(fmt.Sprintf("127.0.0.1:%d", b.Port), b.WebSocket)
+				if r.Handler == config.RouteHandlerApp && whole {
+					appOwnsHost = true
+				}
+				specs = append(specs, routeSpec{r: r, prefs: prefs, whole: whole})
+			}
+			sort.SliceStable(specs, func(i, j int) bool {
+				li, lj := longestPrefixLen(specs[i].prefs), longestPrefixLen(specs[j].prefs)
+				if li != lj {
+					return li > lj
+				}
+				// Apps before static at same specificity so /api wins ordering clarity.
+				if specs[i].r.Handler != specs[j].r.Handler {
+					return specs[i].r.Handler == config.RouteHandlerApp
+				}
+				return false
+			})
+			for _, sp := range specs {
+				r := sp.r
 				match := map[string]any{"host": hosts}
-				if !whole {
-					match["path"] = config.CaddyPathMatchers(prefixes)
+				if !sp.whole {
+					match["path"] = config.CaddyPathMatchers(sp.prefs)
+				}
+				var handle []map[string]any
+				switch r.Handler {
+				case config.RouteHandlerApp:
+					if r.Port <= 0 {
+						continue
+					}
+					proxy := reverseProxyHandler(fmt.Sprintf("127.0.0.1:%d", r.Port), r.WebSocket)
+					if r.StripPrefix && !sp.whole {
+						handle = append(handle, map[string]any{
+							"handler": "subroute",
+							"routes": []map[string]any{{
+								"handle": []map[string]any{
+									{"handler": "rewrite", "strip_path_prefix": r.Path},
+									proxy,
+								},
+							}},
+						})
+					} else {
+						handle = append(handle, proxy)
+					}
+				case config.RouteHandlerStatic:
+					if appOwnsHost && sp.whole {
+						continue
+					}
+					dir := strings.TrimSpace(r.Dir)
+					if dir == "" {
+						dir = "public"
+					}
+					fsRoot := filepath.Join(sites.Root(site.Name), dir)
+					if r.SpaFallback {
+						handle = append(handle, map[string]any{
+							"handler": "subroute",
+							"routes": []map[string]any{
+								{
+									"handle": []map[string]any{
+										{"handler": "try_files", "try_files": []string{"{http.request.uri.path}", "/index.html"}},
+									},
+								},
+								{
+									"handle": []map[string]any{
+										{"handler": "file_server", "root": fsRoot},
+									},
+								},
+							},
+						})
+					} else {
+						handle = append(handle, map[string]any{
+							"handler": "file_server",
+							"root":    fsRoot,
+						})
+					}
+				default:
+					continue
 				}
 				routes = append(routes, map[string]any{
 					"match":  []map[string]any{match},
-					"handle": []map[string]any{proxy},
-				})
-			}
-
-			// Whole-host API backends (prefix "/") own the hostname; skip file_server.
-			if !backendWholeHost {
-				routes = append(routes, map[string]any{
-					"match": []map[string]any{{"host": hosts}},
-					"handle": []map[string]any{
-						{
-							"handler": "file_server",
-							"root":    fsRoot,
-						},
-					},
+					"handle": handle,
 				})
 			}
 		case config.SiteTypeApp:
@@ -274,4 +334,14 @@ func AppSiteNames(cfg *config.Config) []string {
 		}
 	}
 	return names
+}
+
+func longestPrefixLen(prefs []string) int {
+	max := 0
+	for _, p := range prefs {
+		if n := len(p); n > max {
+			max = n
+		}
+	}
+	return max
 }

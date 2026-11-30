@@ -160,13 +160,17 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 		Engine string `json:"engine"`
 	}
 	type backendViewJSON struct {
-		Enabled   bool     `json:"enabled"`
-		ID        string   `json:"id,omitempty"`
-		Prefix    string   `json:"prefix,omitempty"`
-		Paths     []string `json:"paths,omitempty"`
-		WebSocket bool     `json:"websocket,omitempty"`
-		Port      int      `json:"port,omitempty"`
-		Exec      string   `json:"exec,omitempty"`
+		Enabled     bool     `json:"enabled"`
+		Name        string   `json:"name,omitempty"`
+		Handler     string   `json:"handler,omitempty"`
+		Path        string   `json:"path,omitempty"`
+		Paths       []string `json:"paths,omitempty"`
+		WebSocket   bool     `json:"websocket,omitempty"`
+		Port        int      `json:"port,omitempty"`
+		Exec        string   `json:"exec,omitempty"`
+		Dir         string   `json:"dir,omitempty"`
+		SpaFallback bool     `json:"spa_fallback,omitempty"`
+		StripPrefix bool     `json:"strip_prefix,omitempty"`
 	}
 	type runtimeViewJSON struct {
 		Kind    string `json:"kind,omitempty"`
@@ -183,8 +187,7 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 		Databases      []dbView         `json:"databases,omitempty"`
 		Cache          string           `json:"cache,omitempty"`
 		HTTPS          bool             `json:"https,omitempty"`
-		Backend        *backendViewJSON  `json:"backend,omitempty"` // first backend (compat)
-		Backends       []backendViewJSON `json:"backends,omitempty"`
+		Routes         []backendViewJSON `json:"routes,omitempty"`
 		Runtime        *runtimeViewJSON  `json:"runtime,omitempty"`
 		SubdomainCount int              `json:"subdomain_count,omitempty"`
 		SocketProxy    bool             `json:"socket_proxy,omitempty"`
@@ -224,26 +227,26 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(site.Parent) == "" {
 			v.SubdomainCount = len(cfg.ChildrenOf(site.Name))
 		}
-		for i := range site.Backends {
-			b := site.Backends[i]
+		for i := range site.Routes {
+			b := site.Routes[i]
 			if !b.Enabled {
 				continue
 			}
-			config.NormalizeBackend(&b)
+			config.NormalizeRoute(&b)
 			row := backendViewJSON{
-				Enabled:   true,
-				ID:        b.ID,
-				Prefix:    b.Prefix,
-				Paths:     b.BackendPathPrefixes(),
-				WebSocket: b.WebSocket,
-				Port:      b.Port,
-				Exec:      b.Exec,
+				Enabled:     true,
+				Name:        b.Name,
+				Handler:     b.Handler,
+				Path:        b.Path,
+				Paths:       b.RoutePathPrefixes(),
+				WebSocket:   b.WebSocket,
+				Port:        b.Port,
+				Exec:        b.Exec,
+				Dir:         b.Dir,
+				SpaFallback: b.SpaFallback,
+				StripPrefix: b.StripPrefix,
 			}
-			v.Backends = append(v.Backends, row)
-			if v.Backend == nil {
-				cp := row
-				v.Backend = &cp
-			}
+			v.Routes = append(v.Routes, row)
 		}
 		for _, c := range site.Cron {
 			v.Cron = append(v.Cron, c.Name)

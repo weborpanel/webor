@@ -12,7 +12,9 @@ func TestBuildManifest(t *testing.T) {
 		Version: 1,
 		Sites: []config.Site{
 			{Name: "example.com", Type: "static", Databases: []config.SiteDatabase{{ID: "example_com", Engine: "postgres"}}},
-			{Name: "api.example.com", Parent: "example.com", Type: "static", Backend: &config.SiteBackend{Enabled: true, Port: 20017, Prefix: "/"}},
+			{Name: "api.example.com", Parent: "example.com", Type: "static", Routes: []config.SiteRoute{
+				{Name: "web", Handler: config.RouteHandlerApp, Enabled: true, Port: 20017, Path: "/", Exec: "./server"},
+			}},
 		},
 	}
 	m := backup.BuildManifest(cfg, "host1", "dev")

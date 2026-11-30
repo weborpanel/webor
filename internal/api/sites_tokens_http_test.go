@@ -81,11 +81,11 @@ func TestDeployTokenAndCIProbe(t *testing.T) {
 		t.Fatalf("ci: %d %s", rec.Code, rec.Body.String())
 	}
 	var ci struct {
-		OK            bool   `json:"ok"`
-		Type          string `json:"type"`
-		SuggestedKind string `json:"suggested_kind"`
+		OK     bool   `json:"ok"`
+		Type   string `json:"type"`
+		Routes []any  `json:"routes"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &ci); err != nil || !ci.OK || ci.Type != "app" || ci.SuggestedKind != "node" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &ci); err != nil || !ci.OK || ci.Type != "app" {
 		t.Fatalf("ci body: %s", rec.Body.String())
 	}
 

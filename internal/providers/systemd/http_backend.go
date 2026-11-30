@@ -22,37 +22,40 @@ func HTTPBackendUnitName(domain, id string) string {
 	return HTTPBackendUnitPrefix + UnitBase(domain) + "-" + UnitBase(id) + ".service"
 }
 
-// RenderHTTPBackendUnit builds an always-on systemd unit for one HTTP backend on a static site.
-func RenderHTTPBackendUnit(site config.Site, backend config.SiteBackend) (unitName string, content string, err error) {
-	return RenderHTTPBackendUnitWithNode(site, backend, "")
+// RenderHTTPBackendUnit builds an always-on systemd unit for one app route on a static site.
+func RenderHTTPBackendUnit(site config.Site, route config.SiteRoute) (unitName string, content string, err error) {
+	return RenderHTTPBackendUnitWithNode(site, route, "")
 }
 
 // RenderHTTPBackendUnitWithNode is like RenderHTTPBackendUnit but allows a test override for the node binary.
-func RenderHTTPBackendUnitWithNode(site config.Site, backend config.SiteBackend, nodeBinOverride string) (unitName string, content string, err error) {
+func RenderHTTPBackendUnitWithNode(site config.Site, route config.SiteRoute, nodeBinOverride string) (unitName string, content string, err error) {
 	if site.Type != config.SiteTypeStatic {
 		return "", "", fmt.Errorf("site %s: type %q (want static)", site.Name, site.Type)
 	}
-	if !backend.Enabled {
-		return "", "", fmt.Errorf("site %s: backend not enabled", site.Name)
+	if !route.Enabled {
+		return "", "", fmt.Errorf("site %s: route not enabled", site.Name)
 	}
-	config.NormalizeBackend(&backend)
-	if backend.Port < config.BackendPortMin || backend.Port > config.BackendPortMax {
-		return "", "", fmt.Errorf("site %s backend %s: invalid port %d", site.Name, backend.ID, backend.Port)
+	config.NormalizeRoute(&route)
+	if route.Handler != config.RouteHandlerApp {
+		return "", "", fmt.Errorf("site %s: route %s is not an app handler", site.Name, route.Name)
+	}
+	if route.Port < config.BackendPortMin || route.Port > config.BackendPortMax {
+		return "", "", fmt.Errorf("site %s route %s: invalid port %d", site.Name, route.Name, route.Port)
 	}
 
-	appExec, err := ResolveBackendExec(site, backend, nodeBinOverride)
+	appExec, err := ResolveBackendExec(site, route, nodeBinOverride)
 	if err != nil {
 		return "", "", err
 	}
 
 	user := sites.Username(site.Name)
 	siteRoot := sites.Root(site.Name)
-	apiRoot := sites.APIs(site.Name, backend.ID)
-	name := HTTPBackendUnitName(site.Name, backend.ID)
+	apiRoot := sites.APIs(site.Name, route.Name)
+	name := HTTPBackendUnitName(site.Name, route.Name)
 
 	var svc strings.Builder
 	fmt.Fprintf(&svc, "[Unit]\n")
-	fmt.Fprintf(&svc, "Description=Webor HTTP backend %s (%s)\n", site.Name, backend.ID)
+	fmt.Fprintf(&svc, "Description=Webor HTTP backend %s (%s)\n", site.Name, route.Name)
 	fmt.Fprintf(&svc, "After=network.target\n")
 	fmt.Fprintf(&svc, "\n[Service]\n")
 	fmt.Fprintf(&svc, "Type=simple\n")
@@ -60,8 +63,8 @@ func RenderHTTPBackendUnitWithNode(site config.Site, backend config.SiteBackend,
 	fmt.Fprintf(&svc, "Group=%s\n", user)
 	fmt.Fprintf(&svc, "WorkingDirectory=%s\n", apiRoot)
 	fmt.Fprintf(&svc, "Environment=HOST=127.0.0.1\n")
-	fmt.Fprintf(&svc, "Environment=PORT=%d\n", backend.Port)
-	fmt.Fprintf(&svc, "Environment=WBR_PORT=%d\n", backend.Port)
+	fmt.Fprintf(&svc, "Environment=PORT=%d\n", route.Port)
+	fmt.Fprintf(&svc, "Environment=WBR_PORT=%d\n", route.Port)
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 	}
@@ -75,7 +78,7 @@ func RenderHTTPBackendUnitWithNode(site config.Site, backend config.SiteBackend,
 	fmt.Fprintf(&svc, "ExecStart=%s\n", appExec.ExecStart)
 	fmt.Fprintf(&svc, "Restart=on-failure\n")
 	fmt.Fprintf(&svc, "RestartSec=2s\n")
-	appendHardening(&svc, site, siteRoot, logging.SiteCurrentPath(site.Name, logging.APIStream(backend.ID)))
+	appendHardening(&svc, site, siteRoot, logging.SiteCurrentPath(site.Name, logging.APIStream(route.Name)))
 	fmt.Fprintf(&svc, "\n[Install]\n")
 	fmt.Fprintf(&svc, "WantedBy=multi-user.target\n")
 

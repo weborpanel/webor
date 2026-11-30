@@ -156,8 +156,8 @@ func (o *Ops) EnsureSiteLogStreams(site config.Site) error {
 			_ = logging.EnsureSiteStreamFile(site.Name, logging.StreamBackend)
 		}
 	}
-	for _, b := range site.EnabledBackends() {
-		_ = logging.EnsureSiteStreamFile(site.Name, logging.APIStream(b.ID))
+	for _, b := range site.AppRoutes() {
+		_ = logging.EnsureSiteStreamFile(site.Name, logging.APIStream(b.Name))
 	}
 	for _, job := range site.Cron {
 		_ = logging.EnsureSiteStreamFile(site.Name, logging.CronStream(job.Name))

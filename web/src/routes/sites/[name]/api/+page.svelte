@@ -20,12 +20,15 @@
 	type RuntimeMode = 'binary' | 'node' | 'custom';
 	type ArtifactKind = 'zip' | 'binary';
 	type DetailTab = 'artifact' | 'runtime' | 'settings' | 'logs';
-	type BackendInfo = {
+	type RouteInfo = {
 		enabled?: boolean;
-		id?: string;
-		prefix?: string;
+		name?: string;
+		path?: string;
+		handler?: string;
 		paths?: string[];
 		websocket?: boolean;
+		strip_prefix?: boolean;
+		spa_fallback?: boolean;
 		exec?: string;
 		port?: number;
 		listen?: string;
@@ -35,7 +38,7 @@
 		runtime?: { kind?: string; version?: string; command?: string };
 	};
 
-	let backends = $state.raw<BackendInfo[]>([]);
+	let backends = $state.raw<RouteInfo[]>([]);
 	let selectedId = $state('');
 	let loading = $state(true);
 	let loadError = $state('');
@@ -51,6 +54,8 @@
 	let restarting = $state(false);
 	let extraPaths = $state('');
 	let websocket = $state(true);
+	let stripPrefix = $state(false);
+	let spaFallback = $state(false);
 	let upload = $state<File | null>(null);
 	let artifactKind = $state<ArtifactKind>('binary');
 	let showPicker = $state(false);
@@ -61,21 +66,21 @@
 	let entry = $state('./server');
 	let nodeChoices = $state.raw<{ id: string; label: string }[]>([]);
 
-	let selected = $derived(backends.find((b) => b.id === selectedId) ?? null);
+	let selected = $derived(backends.find((b) => b.name === selectedId) ?? null);
 	let isNode = $derived(runtimeMode === 'node' || runtimeMode === 'custom');
 	let atCap = $derived(backends.length >= MAX_BACKENDS);
-	let isRootSelected = $derived((selected?.prefix || '') === '/');
+	let isRootSelected = $derived((selected?.path || '') === '/');
 	let isRootPrefix = $derived((prefix.trim() || '/api') === '/');
 	let selectedPublicUrl = $derived.by(() => {
-		const p = (selected?.prefix || '/api').replace(/\/$/, '') || '';
+		const p = (selected?.path || '/api').replace(/\/$/, '') || '';
 		return p === '' || p === '/' ? `https://${site.name}` : `https://${site.name}${p}`;
 	});
 	let preferExt = $derived(isNode ? ['.js', '.mjs', '.cjs'] : ([] as string[]));
-	let fsListUrl = $derived(selected?.id ? site.path(`/backends/${selected.id}/fs`) : '');
-	let selectedDir = $derived(selected?.dir || (selected?.id ? `apis/${selected.id}` : 'apis/…'));
+	let fsListUrl = $derived(selected?.name ? site.path(`/routes/${selected.name}/fs`) : '');
+	let selectedDir = $derived(selected?.dir || (selected?.name ? `apis/${selected.name}` : 'apis/…'));
 	let detailLogOptions = $derived.by(() => {
-		if (!selected?.id) return [];
-		const opts = [{ value: `api:${selected.id}`, label: 'This path' }];
+		if (!selected?.name) return [];
+		const opts = [{ value: `api:${selected.name}`, label: 'This path' }];
 		if (backends.length > 1) opts.push({ value: 'apis', label: 'All paths' });
 		return opts;
 	});
@@ -88,7 +93,7 @@
 		return mode === 'binary' ? 'binary' : 'zip';
 	}
 
-	function runtimeBadge(b: BackendInfo): string {
+	function runtimeBadge(b: RouteInfo): string {
 		const r = b.runtime;
 		if (r?.command) return 'custom';
 		if (r?.kind === 'node') return 'node';
@@ -102,13 +107,15 @@
 			.filter(Boolean);
 	}
 
-	function syncForm(b: BackendInfo | null) {
+	function syncForm(b: RouteInfo | null) {
 		showPicker = false;
 		upload = null;
 		if (!b?.enabled) {
 			prefix = '/api';
 			extraPaths = '';
 			websocket = true;
+			stripPrefix = false;
+			spaFallback = false;
 			runtimeMode = 'binary';
 			entry = './server';
 			nodeCommand = '';
@@ -116,8 +123,8 @@
 			artifactKind = 'binary';
 			return;
 		}
-		prefix = b.prefix || '/api';
-		const primary = (b.prefix || '/api').replace(/\/$/, '') || '/api';
+		prefix = b.path || '/api';
+		const primary = (b.path || '/api').replace(/\/$/, '') || '/api';
 		extraPaths = (b.paths || [])
 			.filter((p) => {
 				const n = p.replace(/\/$/, '') || '/';
@@ -125,6 +132,8 @@
 			})
 			.join(', ');
 		websocket = b.websocket ?? true;
+		stripPrefix = b.strip_prefix ?? false;
+		spaFallback = b.spa_fallback ?? false;
 		const r = b.runtime;
 		if (r?.command) {
 			runtimeMode = 'custom';
@@ -139,9 +148,9 @@
 		artifactKind = defaultArtifact(runtimeMode);
 	}
 
-	function selectBackend(id: string) {
+	function selectRoute(id: string) {
 		selectedId = id;
-		const b = backends.find((x) => x.id === id) ?? null;
+		const b = backends.find((x) => x.name === id) ?? null;
 		syncForm(b);
 		detailLogUnit = id ? `api:${id}` : '';
 		detailTab = 'artifact';
@@ -157,7 +166,7 @@
 		loading = true;
 		try {
 			const [br, vers] = await Promise.all([
-				request<{ backends?: BackendInfo[] }>(site.path('/backends')),
+				request<{ routes?: RouteInfo[] }>(site.path('/routes')),
 				request<{ versions?: { id: string; label: string }[] }>('/api/runtimes/node')
 			]);
 			if (vers.ok) nodeChoices = vers.data.versions ?? [];
@@ -166,14 +175,14 @@
 				return;
 			}
 			loadError = '';
-			backends = (br.data.backends ?? []).filter((b) => b.enabled !== false && b.id);
+			backends = (br.data.routes ?? []).filter((b) => b.enabled !== false && b.name);
 			if (backends.length === 0) {
 				selectedId = '';
 				syncForm(null);
 				showAdd = true;
 			} else {
-				const keep = backends.find((b) => b.id === selectedId);
-				selectBackend(keep?.id || backends[0].id || '');
+				const keep = backends.find((b) => b.name === selectedId);
+				selectRoute(keep?.name || backends[0].name || '');
 				showAdd = false;
 			}
 		} catch (e) {
@@ -186,23 +195,23 @@
 	async function onWizardDone(id: string) {
 		showAdd = false;
 		await load();
-		selectBackend(id);
+		selectRoute(id);
 		void overview.refresh();
 	}
 
 	async function restartSelected() {
-		if (!selected?.id) return;
+		if (!selected?.name) return;
 		restarting = true;
 		try {
-			const r = await request<{ backend?: BackendInfo }>(
-				site.path(`/backends/${selected.id}/restart`),
+			const r = await request<{ route?: RouteInfo }>(
+				site.path(`/routes/${selected.name}/restart`),
 				{ method: 'POST' }
 			);
 			if (!r.ok) {
 				toasts.error(r.data.error || 'Restart failed');
 				return;
 			}
-			toasts.success(r.data.backend?.active ? 'API running' : 'Restart requested');
+			toasts.success(r.data.route?.active ? 'API running' : 'Restart requested');
 			await load();
 		} catch (e) {
 			toasts.error(errorMessage(e));
@@ -213,7 +222,7 @@
 
 	async function saveRuntime(e: SubmitEvent) {
 		e.preventDefault();
-		if (!selected?.id) return;
+		if (!selected?.name) return;
 		savingRun = true;
 		try {
 			const payload: Record<string, unknown> = { exec: entry.trim() };
@@ -224,7 +233,7 @@
 			} else {
 				payload.runtime = { kind: 'node', version: nodeVersion };
 			}
-			const r = await request<{ backend?: BackendInfo }>(site.path(`/backends/${selected.id}`), {
+			const r = await request<{ route?: RouteInfo }>(site.path(`/routes/${selected.name}`), {
 				method: 'PATCH',
 				json: payload
 			});
@@ -244,9 +253,9 @@
 
 	async function saveSettings(e: SubmitEvent) {
 		e.preventDefault();
-		if (!selected?.id) return;
+		if (!selected?.name) return;
 		const nextPrefix = prefix.trim() || '/api';
-		if (nextPrefix === '/' && selected.prefix !== '/') {
+		if (nextPrefix === '/' && selected.path !== '/') {
 			const ok = await confirmDialog({
 				title: 'Serve the whole hostname?',
 				message:
@@ -258,12 +267,14 @@
 		}
 		saving = true;
 		try {
-			const r = await request<{ backend?: BackendInfo }>(site.path(`/backends/${selected.id}`), {
+			const r = await request<{ route?: RouteInfo }>(site.path(`/routes/${selected.name}`), {
 				method: 'PATCH',
 				json: {
-					prefix: nextPrefix,
+					path: nextPrefix,
 					paths: isRootPrefix ? [] : parseExtraPaths(extraPaths),
-					websocket
+					websocket,
+					strip_prefix: stripPrefix,
+					spa_fallback: spaFallback
 				}
 			});
 			if (!r.ok) {
@@ -281,7 +292,7 @@
 
 	async function deployUpload(e: SubmitEvent) {
 		e.preventDefault();
-		if (!selected?.id) return;
+		if (!selected?.name) return;
 		if (!upload) {
 			toasts.error(artifactKind === 'zip' ? 'Choose a zip file' : 'Choose a binary file');
 			return;
@@ -292,8 +303,8 @@
 			body.append('file', upload);
 			const path =
 				artifactKind === 'zip'
-					? site.path(`/backends/${selected.id}/deploy-zip`)
-					: site.path(`/backends/${selected.id}/deploy`);
+					? site.path(`/routes/${selected.name}/deploy-zip`)
+					: site.path(`/routes/${selected.name}/deploy`);
 			const r = await request<{ release_id?: string; active?: boolean; root?: string }>(path, {
 				method: 'POST',
 				body
@@ -322,9 +333,9 @@
 	}
 
 	async function detach() {
-		if (!selected?.id) return;
-		const id = selected.id;
-		const label = selected.prefix || '/api';
+		if (!selected?.name) return;
+		const id = selected.name;
+		const label = selected.path || '/api';
 		const ok = await confirmDialog({
 			title: 'Remove serving path?',
 			message: `Remove the process and path proxy for ${label} on ${site.name}. Files under ${selectedDir}/ stay on disk.`,
@@ -335,7 +346,7 @@
 		if (!ok) return;
 		busy = true;
 		try {
-			const r = await request(site.path(`/backends/${id}`), { method: 'DELETE' });
+			const r = await request(site.path(`/routes/${id}`), { method: 'DELETE' });
 			if (!r.ok) {
 				toasts.error(r.data.error || 'Could not remove path');
 				return;
@@ -385,7 +396,7 @@
 
 		<p class="card-hint">
 			Each path has a folder under <code>apis/</code>. Read <code>PORT</code> from the environment, or ship with
-			<code>kind: api</code> and the path’s <code>backend-id</code>.
+			<code>kind: api</code> and the path’s <code>target</code>.
 		</p>
 
 		{#if loadError}<p class="wbr-error">{loadError}</p>{/if}
@@ -426,15 +437,15 @@
 						</button>
 					{/if}
 					<ul class="path-list">
-						{#each backends as b (b.id)}
+						{#each backends as b (b.name)}
 							<li>
 								<button
 									type="button"
-									class={['path-row', selectedId === b.id && 'on']}
-									onclick={() => selectBackend(b.id || '')}
+									class={['path-row', selectedId === b.name && 'on']}
+									onclick={() => selectRoute(b.name || '')}
 								>
 									<span class="path-meta">
-										<strong>{b.prefix || '/api'}</strong>
+										<strong>{b.path || '/api'}</strong>
 										<span class="badges">
 											<span class="wbr-badge neutral">{runtimeBadge(b)}</span>
 											{#if b.active}
@@ -454,7 +465,7 @@
 					<div class="detail">
 						<header class="detail-head">
 							<div class="title-block">
-								<h2 class="path-title">{selected.prefix || '/api'}</h2>
+								<h2 class="path-title">{selected.path || '/api'}</h2>
 								<div class="badges">
 									{#if selected.active}
 										<span class="wbr-badge ok">running</span>
@@ -465,11 +476,11 @@
 								</div>
 								<p class="meta-line">
 									<a href={selectedPublicUrl} target="_blank" rel="noopener noreferrer">{selectedPublicUrl}</a>
-									{#if selected.id}
+									{#if selected.name}
 										<span class="sep" aria-hidden="true">·</span>
 										<span>
-											<code>backend-id</code>
-											<code class="id">{selected.id}</code>
+											<code>target</code>
+											<code class="id">{selected.name}</code>
 										</span>
 									{/if}
 								</p>
@@ -633,7 +644,7 @@
 										<button
 											type="button"
 											class="wbr-btn wbr-btn-ghost sm"
-											disabled={savingRun || busy || !selected.id}
+											disabled={savingRun || busy || !selected.name}
 											onclick={() => (showPicker = !showPicker)}
 										>
 											<Icon name="search" size={14} />
@@ -698,6 +709,23 @@
 										<small>Allow WebSocket upgrades through these paths. No Caddy editing needed.</small>
 									</span>
 								</label>
+								{#if selected?.handler === 'app'}
+									<label class="toggle">
+										<input type="checkbox" bind:checked={stripPrefix} disabled={saving || busy || isRootSelected} />
+										<span>
+											<strong>Strip path prefix</strong>
+											<small>App sees <code>/users</code> instead of <code>/api/users</code>.</small>
+										</span>
+									</label>
+								{:else if selected?.handler === 'static'}
+									<label class="toggle">
+										<input type="checkbox" bind:checked={spaFallback} disabled={saving || busy} />
+										<span>
+											<strong>SPA fallback</strong>
+											<small>Unknown paths serve <code>index.html</code> for client routing.</small>
+										</span>
+									</label>
+								{/if}
 								<button class="wbr-btn" type="submit" disabled={saving || busy}>
 									<Icon name="check" size={15} />
 									{saving ? 'Saving…' : 'Save settings'}

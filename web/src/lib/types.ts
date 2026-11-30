@@ -71,7 +71,7 @@ export type SiteConfig = {
 	databases?: { id?: string; engine?: string }[];
 	subdomain_count?: number;
 	runtime?: { kind?: string; version?: string; command?: string };
-	backends?: { id?: string; prefix?: string; exec?: string }[];
+	routes?: { name?: string; handler?: string; path?: string; exec?: string }[];
 };
 
 export type MetricsRange = '1h' | '24h' | '7d';

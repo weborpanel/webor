@@ -33,10 +33,10 @@
 	}
 
 	async function createStub(prefix: string) {
-		const r = await request<{ backend?: { id?: string } }>(site.path('/backends'), {
+		const r = await request<{ route?: { id?: string } }>(site.path('/routes'), {
 			method: 'POST',
 			json: {
-				prefix,
+				path: prefix, handler: 'app',
 				websocket: true
 			}
 		});
@@ -44,7 +44,7 @@
 			toasts.error(r.data.error || 'Could not create serving path');
 			return null;
 		}
-		const id = r.data.backend?.id;
+		const id = r.data.route?.name;
 		if (!id) {
 			toasts.error('Serving path created without id');
 			return null;
@@ -53,10 +53,12 @@
 			runtime === 'node'
 				? { exec: 'server.js', runtime: { kind: 'node', version: '22' } }
 				: { exec: './server', runtime: { clear: true, kind: '' } };
-		const pr = await request(site.path(`/backends/${id}`), { method: 'PATCH', json: payload });
+		const pr = await request(site.path(`/routes/${id}`), { method: 'PATCH', json: payload });
 		if (!pr.ok) {
 			toasts.error(pr.data.error || 'Could not set runtime on stub');
-			// path exists; still continue
+		}
+		if (mode === 'spa-api') {
+			await request(site.path('/routes/web'), { method: 'PATCH', json: { spa_fallback: true } });
 		}
 		return id;
 	}

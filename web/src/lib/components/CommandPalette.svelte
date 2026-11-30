@@ -59,7 +59,7 @@
 		const sites = [...overview.sites].sort((a, b) => {
 			const ra = recent.indexOf(a.name.toLowerCase());
 			const rb = recent.indexOf(b.name.toLowerCase());
-			return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || a.name.localeCompare(b.name);
+			return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || a.name.localeCompareb.name;
 		});
 		for (const s of sites) {
 			out.push({

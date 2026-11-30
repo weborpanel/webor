@@ -55,13 +55,14 @@ sites:
   - name: example.com
     type: static
     root: public
-    backend:
-      enabled: true
-      prefix: /api
-      paths: [/ws]
-      websocket: true
-      exec: ./bin/server
-      port: 20017
+    routes:
+      - name: api
+        handler: app
+        path: /api
+        paths: [/ws]
+        websocket: true
+        exec: ./bin/server
+        port: 20017
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -95,12 +96,13 @@ sites:
     parent: example.com
     type: static
     root: public
-    backend:
-      enabled: true
-      prefix: /
-      websocket: true
-      exec: ./bin/server
-      port: 20018
+    routes:
+      - name: web
+        handler: app
+        path: /
+        websocket: true
+        exec: ./bin/server
+        port: 20018
   - name: example.com
     type: static
     root: public

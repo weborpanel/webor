@@ -13,9 +13,9 @@ Create-time **static vs app** forced operators to pick a hosting kind that frame
    - Files only → `public/` (`kind: static` in CI)
    - SPA + API → `public/` + backend prefix `/api` (or other non-root paths)
    - SSR / whole-host process → backend prefix `/` (Caddy skips `file_server`; warn before save)
-3. **Setup wizard** (post-create): Static | Static+API | SSR creates named stubs (`api` on `/api`, `web` on `/`) that CI replaces. Same add-path wizard as the Serving paths tab.
+3. **Setup wizard** (post-create): Static | Static+API | SSR creates named routes (`api` on `/api`, `web` on `/`) that CI replaces. Same add-path wizard as the Serving paths tab.
 4. **Nav:** **Serving paths** replaces the API tab for static sites. The **Deploy** tab is removed from nav (legacy `/deploy` URL may remain for grandfathered `type: app` deep links / CI).
-5. **CI for new sites:** `kind: static` and `kind: api` (+ `backend-id`) only. `kind: node|binary` remain for grandfathered app sites; new docs/snippets do not offer them.
+5. **CI for new sites:** required `target` (`web`, `api`, …). Optional `kind` is a safety check only. Grandfathered `type: app` uses `target: web`.
 
 ## Consequences
 

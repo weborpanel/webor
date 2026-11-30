@@ -72,7 +72,7 @@
 					endpoint: endpoint.trim(),
 					region: region.trim(),
 					bucket: bucket.trim(),
-					prefix: prefix.trim()
+					path: prefix.trim()
 				};
 			}
 			if (a?.kind === 'restore') {
@@ -177,7 +177,7 @@
 					endpoint: endpoint.trim(),
 					region: region.trim(),
 					bucket: bucket.trim(),
-					prefix: prefix.trim(),
+					path: prefix.trim(),
 					schedule: trimmedSchedule,
 					keep_daily: keepDaily,
 					keep_weekly: keepWeekly,

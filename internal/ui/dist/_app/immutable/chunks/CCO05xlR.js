@@ -1,0 +1,1 @@
+import{_t as e,gt as t,tt as n}from"./CYu8KkdZ.js";var r=new class{#e=e(!1);get addSiteOpen(){return n(this.#e)}set addSiteOpen(e){t(this.#e,e,!0)}#t=e(!1);get paletteOpen(){return n(this.#t)}set paletteOpen(e){t(this.#t,e,!0)}#n=e(!1);get drawerOpen(){return n(this.#n)}set drawerOpen(e){t(this.#n,e,!0)}};export{r as t};

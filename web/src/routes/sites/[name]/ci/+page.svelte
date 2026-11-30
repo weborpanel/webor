@@ -22,10 +22,10 @@
 		expires_at?: string;
 	};
 
-	type BackendRow = { id?: string; prefix?: string; enabled?: boolean };
+	type RouteRow = { name?: string; path?: string; handler?: string; enabled?: boolean };
 
 	let tokens = $state.raw<TokenRow[]>([]);
-	let backends = $state.raw<BackendRow[]>([]);
+	let backends = $state.raw<RouteRow[]>([]);
 	let loading = $state(true);
 	let createBusy = $state(false);
 	let tokenName = $state('github-actions');
@@ -55,38 +55,32 @@
 				`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
 				`          token: \${{ secrets.WEBOR_TOKEN }}`,
 				`          site: ${site.name}`,
-				`          kind: ${kind}`,
+				'          target: web',
 				`          path: ${kind === 'binary' ? 'bin/server' : './'}`
 			);
 			return lines.join('\n');
 		}
-		// New sites: static files + optional serving paths (kind: api).
+		// New sites: deploy by route target (web = static files; app routes for processes).
 		lines.push(
 			'      - uses: weborpanel/deploy-action@v1',
 			'        with:',
 			`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
 			`          token: \${{ secrets.WEBOR_TOKEN }}`,
 			`          site: ${site.name}`,
-			'          kind: static',
+			'          target: web',
 			'          path: dist'
 		);
 		for (const b of backends) {
-			if (!b.id) continue;
+			if (!b.name || b.name === 'web' || b.handler === 'static') continue;
 			lines.push(
-				`      # serving path ${b.prefix || '/'} → backend-id ${b.id}`,
+				`      # serving path ${b.path || '/'} → target ${b.name}`,
 				'      - uses: weborpanel/deploy-action@v1',
 				'        with:',
 				`          panel-url: \${{ vars.WEBOR_PANEL_URL }}`,
 				`          token: \${{ secrets.WEBOR_TOKEN }}`,
 				`          site: ${site.name}`,
-				'          kind: api',
-				`          backend-id: ${b.id}`,
+				`          target: ${b.name}`,
 				'          path: ./api-build'
-			);
-		}
-		if (backends.length === 0) {
-			lines.push(
-				'      # After adding a serving path, also deploy with kind: api and backend-id'
 			);
 		}
 		return lines.join('\n');
@@ -94,10 +88,10 @@
 
 	let snippetHint = $derived(
 		site.isApp
-			? 'Grandfathered app site — kind node/binary'
-			: backends.length > 0
-				? `static + ${backends.length} serving path(s)`
-				: 'kind: static (add serving paths for kind: api)'
+			? 'Grandfathered app site — target web'
+			: backends.some((b) => b.handler === 'app')
+				? 'target web + app route target(s)'
+				: 'target: web (add serving paths for more targets)'
 	);
 
 	async function loadTokens() {
@@ -116,15 +110,15 @@
 		}
 	}
 
-	async function loadBackends() {
+	async function loadRoutes() {
 		if (site.isApp) {
 			backends = [];
 			return;
 		}
 		try {
-			const r = await request<{ backends?: BackendRow[] }>(site.path('/backends'));
+			const r = await request<{ routes?: RouteRow[] }>(site.path('/routes'));
 			if (r.ok) {
-				backends = (r.data.backends || []).filter((b) => b.enabled !== false && b.id);
+				backends = (r.data.routes || []).filter((b) => b.enabled !== false && b.name);
 			}
 		} catch {
 			/* non-fatal */
@@ -200,7 +194,7 @@
 
 	onMount(() => {
 		void loadTokens();
-		void loadBackends();
+		void loadRoutes();
 		void loadPanelHint();
 	});
 </script>
@@ -279,17 +273,11 @@
 			<pre class="snippet">{workflowSnippet}</pre>
 			<CopyField label="workflow" value={workflowSnippet} />
 			<ul class="notes wbr-muted">
-				<li><code>kind: static</code> — upload into <code>public/</code></li>
+				<li><code>target: web</code> — static files into <code>public/</code> (or whole-host app on legacy sites)</li>
 				<li>
-					<code>kind: api</code> — serving path process (needs <code>backend-id</code> from Serving paths)
+					<code>target: api</code> (or other route name) — process under that serving path
 				</li>
-				{#if site.isApp}
-					<li>
-						<code>kind: node</code> / <code>binary</code> — legacy app sites only (prefer migrating to a
-						serving path)
-					</li>
-				{/if}
-				<li>Missing site or kind mismatch fails the job — sites are never auto-created.</li>
+				<li>Optional <code>kind</code> is a safety check only. Sites are never auto-created.</li>
 			</ul>
 		</Card>
 	</div>

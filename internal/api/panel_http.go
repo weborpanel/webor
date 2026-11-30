@@ -125,6 +125,8 @@ func (s *Server) handleGetPanel(w http.ResponseWriter, r *http.Request) {
 		port = p
 	}
 	host := s.panelListenHost()
+	expectedA := append([]string{}, s.ExpectedA...)
+	expectedAAAA := append([]string{}, s.ExpectedAAAA...)
 	s.writeJSON(w, 200, map[string]any{
 		"ok":               true,
 		"domain":           cfg.Panel.Domain,
@@ -137,6 +139,8 @@ func (s *Server) handleGetPanel(w http.ResponseWriter, r *http.Request) {
 		"timezone":         config.EffectiveTimezone(cfg),
 		"timezone_config":  strings.TrimSpace(cfg.Panel.Timezone),
 		"timezone_host":    config.HostTimezone(),
+		"expected_a":       expectedA,
+		"expected_aaaa":    expectedAAAA,
 	})
 }
 

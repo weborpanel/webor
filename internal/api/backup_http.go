@@ -284,14 +284,14 @@ func (s *Server) reconcileAfterBackupRestore() string {
 				}
 			}
 		}
-		for _, b := range site.EnabledBackends() {
+		for _, b := range site.AppRoutes() {
 			if b.HasNodeRuntime() && b.Runtime != nil && strings.TrimSpace(b.Runtime.Command) == "" {
 				if err := s.ensureNodeRuntime(b.Runtime.Version); err != nil {
-					warnings = append(warnings, site.Name+"/"+b.ID+": node: "+err.Error())
+					warnings = append(warnings, site.Name+"/"+b.Name+": node: "+err.Error())
 				}
 			}
 			if _, err := s.ensureHTTPBackend(site, b); err != nil {
-				warnings = append(warnings, site.Name+"/"+b.ID+": backend: "+err.Error())
+				warnings = append(warnings, site.Name+"/"+b.Name+": backend: "+err.Error())
 			}
 		}
 	}

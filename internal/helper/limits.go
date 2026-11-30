@@ -35,14 +35,10 @@ func (o *Ops) ApplySiteLimits(site config.Site) error {
 		}
 		restart = append(restart, toRestart...)
 	case config.SiteTypeStatic:
-		for _, b := range site.Backends {
-			if !b.Enabled {
-				continue
-			}
-			config.NormalizeBackend(&b)
+		for _, b := range site.AppRoutes() {
 			unit, body, err := systemd.RenderHTTPBackendUnit(site, b)
 			if err != nil {
-				return fmt.Errorf("backend %s: %w", b.ID, err)
+				return fmt.Errorf("backend %s: %w", b.Name, err)
 			}
 			files[unit] = body
 			if o.SystemctlIsActive(unit) {

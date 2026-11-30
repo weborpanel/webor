@@ -134,11 +134,11 @@
 						cache?: { attached?: boolean; username?: string } | null;
 					}>
 				>,
-				ReturnType<typeof request<{ backends?: unknown[] }>> | null
+				ReturnType<typeof request<{ routes?: unknown[] }>> | null
 			] = [
 				request<{ databases?: unknown[] }>(site.path('/databases')),
 				request(site.path('/cache')),
-				site.isApp ? null : request<{ backends?: unknown[] }>(site.path('/backends'))
+				site.isApp ? null : request<{ routes?: unknown[] }>(site.path('/routes'))
 			];
 			const [db, cache, backends] = await Promise.all(tasks);
 			if (db.ok) dbCount = db.data.databases?.length ?? 0;
@@ -146,8 +146,8 @@
 				const c = cache.data.cache;
 				cacheAttached = !!(c ? (c.attached ?? c.username) : (cache.data.attached ?? cache.data.username));
 			}
-			if (backends?.ok) {
-				backendCount = (backends.data.backends ?? []).length;
+			if (routes?.ok) {
+				backendCount = (backends.data.routes ?? []).length;
 			} else if (site.isApp) {
 				backendCount = 0;
 			}

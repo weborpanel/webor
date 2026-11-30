@@ -102,7 +102,7 @@
 	);
 
 	function dbKey(db: DbEntry) {
-		return db.id || defaultId || 'default';
+		return db.name || defaultId || 'default';
 	}
 
 	function browseHref(db: DbEntry) {

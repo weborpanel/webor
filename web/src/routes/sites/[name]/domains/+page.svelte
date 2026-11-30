@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Card from '#lib/components/Card.svelte';
+	import CopyField from '#lib/components/CopyField.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Skeleton from '#lib/components/Skeleton.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -14,6 +15,10 @@
 	const site = getSite();
 
 	type DnsItem = { record: string; host: string; want?: string; got?: string; status: string; detail?: string };
+
+	function nonEmptyIPs(list?: string[] | null): string[] {
+		return (list || []).map((s) => s.trim()).filter(Boolean);
+	}
 
 	let dnsItems = $state.raw<DnsItem[]>([]);
 	let dnsCanCert = $state(false);
@@ -38,6 +43,8 @@
 		listen?: string;
 		listen_host?: string;
 		public_listen?: boolean;
+		expected_a?: string[];
+		expected_aaaa?: string[];
 	};
 	let panel = $state.raw<PanelInfo | null>(null);
 	let panelLoading = $state(true);
@@ -48,6 +55,9 @@
 	let panelDnsChecked = $state(false);
 	let panelDnsCanCert = $state(false);
 	let panelDnsError = $state('');
+	/** Server public IPs for A/AAAA copy (independent of panel card load). */
+	let serverIPv4s = $state.raw<string[]>([]);
+	let serverIPv6s = $state.raw<string[]>([]);
 
 	let subPreview = $derived.by(() => {
 		const s = subName.trim().toLowerCase();
@@ -64,7 +74,11 @@
 	let panelOwnedHere = $derived(
 		!!panel?.domain && (panel.parent_site || '').toLowerCase() === site.name.toLowerCase()
 	);
+	let showPanelCard = $derived(panelLoading || !panel?.domain || panelOwnedHere);
 	let panelScheme = $derived(site.https ? 'https' : 'http');
+
+	let serverIPv4 = $derived(serverIPv4s[0] || '');
+	let hasServerIP = $derived(serverIPv4s.length > 0 || serverIPv6s.length > 0);
 
 	function statusTone(s: string): 'ok' | 'warn' | 'danger' | 'neutral' {
 		if (s === 'ok' || s === 'pass') return 'ok';
@@ -73,14 +87,25 @@
 		return 'neutral';
 	}
 
+	function mergeExpectedIPs(data: { expected_a?: string[]; expected_aaaa?: string[] }) {
+		const a = nonEmptyIPs(data.expected_a);
+		const aaaa = nonEmptyIPs(data.expected_aaaa);
+		if (a.length) serverIPv4s = a;
+		if (aaaa.length) serverIPv6s = aaaa;
+		if (!expectedA.trim() && a[0]) expectedA = a[0];
+	}
+
 	async function checkDNS() {
 		dnsLoading = true;
 		dnsError = '';
 		try {
 			const q = expectedA.trim() ? `?a=${encodeURIComponent(expectedA.trim())}` : '';
-			const r = await request<{ can_issue_certificate?: boolean; reports?: { items: DnsItem[] }[] }>(
-				site.path(`/dns${q}`)
-			);
+			const r = await request<{
+				can_issue_certificate?: boolean;
+				reports?: { items: DnsItem[] }[];
+				expected_a?: string[];
+				expected_aaaa?: string[];
+			}>(site.path(`/dns${q}`));
 			if (!r.ok) {
 				dnsError = r.data.error || 'DNS check failed';
 				return;
@@ -88,6 +113,7 @@
 			dnsItems = r.data.reports?.[0]?.items || [];
 			dnsCanCert = !!r.data.can_issue_certificate;
 			dnsChecked = true;
+			mergeExpectedIPs(r.data);
 		} catch (e) {
 			dnsError = errorMessage(e);
 		} finally {
@@ -145,22 +171,23 @@
 	}
 
 	async function loadPanel() {
-		if (site.isChild) {
-			panelLoading = false;
-			return;
-		}
 		panelLoading = true;
 		try {
 			const r = await request<PanelInfo>('/api/panel');
 			if (r.ok) {
-				panel = {
-					domain: r.data.domain || '',
-					parent_site: r.data.parent_site || '',
-					port: r.data.port,
-					listen: r.data.listen || '',
-					listen_host: r.data.listen_host || '',
-					public_listen: !!r.data.public_listen
-				};
+				mergeExpectedIPs(r.data);
+				if (!site.isChild) {
+					panel = {
+						domain: r.data.domain || '',
+						parent_site: r.data.parent_site || '',
+						port: r.data.port,
+						listen: r.data.listen || '',
+						listen_host: r.data.listen_host || '',
+						public_listen: !!r.data.public_listen,
+						expected_a: nonEmptyIPs(r.data.expected_a),
+						expected_aaaa: nonEmptyIPs(r.data.expected_aaaa)
+					};
+				}
 			}
 		} catch {
 			// panel card stays as-is
@@ -291,13 +318,18 @@
 		panelDnsError = '';
 		try {
 			const q = expectedA.trim() ? `?a=${encodeURIComponent(expectedA.trim())}` : '';
-			const r = await request<{ can_issue_certificate?: boolean }>(`/api/panel/dns${q}`);
+			const r = await request<{
+				can_issue_certificate?: boolean;
+				expected_a?: string[];
+				expected_aaaa?: string[];
+			}>(`/api/panel/dns${q}`);
 			if (!r.ok) {
 				panelDnsError = r.data.error || 'DNS check failed';
 				return;
 			}
 			panelDnsCanCert = !!r.data.can_issue_certificate;
 			panelDnsChecked = true;
+			mergeExpectedIPs(r.data);
 		} catch (e) {
 			panelDnsError = errorMessage(e);
 		} finally {
@@ -401,6 +433,21 @@
 		</Card>
 
 		<Card title="DNS check" description="Point the domain at this server, then check the records">
+			{#if hasServerIP}
+				<div class="dns-ip" role="note">
+					<p class="dns-ip-lead">Point an A record for this domain to:</p>
+					{#each serverIPv4s as ip (ip)}
+						<CopyField label="A" value={ip} />
+					{/each}
+					{#each serverIPv6s as ip (ip)}
+						<CopyField label="AAAA" value={ip} />
+					{/each}
+				</div>
+			{:else}
+				<p class="wbr-muted dns-ip-missing">
+					Server IP not configured yet — enter the public IP below or set Expected A during install.
+				</p>
+			{/if}
 			<form
 				class="dns-form"
 				onsubmit={(e) => {
@@ -409,8 +456,12 @@
 				}}
 			>
 				<label class="wbr-field">
-					<span>Expected A record</span>
-					<input bind:value={expectedA} placeholder="auto-detect (e.g. 203.0.113.10)" spellcheck="false" />
+					<span>Expected A (override)</span>
+					<input
+						bind:value={expectedA}
+						placeholder={serverIPv4 || 'public IPv4'}
+						spellcheck="false"
+					/>
 				</label>
 				<button class="wbr-btn" type="submit" disabled={dnsLoading}>
 					<Icon name="search" size={15} />
@@ -512,94 +563,108 @@
 				{/snippet}
 			</Card>
 
-			<Card title="Panel access" description="Publish the control panel on a subdomain of this site">
-				{#if panelLoading && !panel}
-					<Skeleton lines={2} />
-				{:else if panelOwnedHere && panel}
-					<div class="panel-active">
-						<a class="panel-host" href={`${panelScheme}://${panel.domain}`} target="_blank" rel="noopener noreferrer">
-							{panel.domain}
-						</a>
-						<p class="wbr-muted panel-dns-note">
-							Point an A/AAAA record for this hostname at this server, then Check DNS.
-							When DNS is green, verify the panel in a new tab, then approve closing public IP access.
-						</p>
-						<div class="panel-actions">
-							<button
-								class="wbr-btn wbr-btn-ghost sm"
-								type="button"
-								disabled={panelDnsBusy}
-								onclick={() => void checkPanelDNS()}
-							>
-								<Icon name="search" size={15} />
-								{panelDnsBusy ? 'Checking…' : 'Check DNS'}
-							</button>
-							{#if !panel.public_listen}
-								<span class="panel-locked wbr-muted">Public IP closed (localhost only)</span>
-							{:else if panelDnsChecked && panelDnsCanCert}
+			{#if showPanelCard}
+				<Card title="Panel access" description="Publish the control panel on a subdomain of this site">
+					{#if panelLoading}
+						<Skeleton lines={2} />
+					{:else if panelOwnedHere && panel}
+						<div class="panel-active">
+							<a class="panel-host" href={`${panelScheme}://${panel.domain}`} target="_blank" rel="noopener noreferrer">
+								{panel.domain}
+							</a>
+							<div class="panel-dns-note">
+								{#if hasServerIP}
+									<p class="wbr-muted">
+										Point an A record for <code>{panel.domain}</code> to:
+									</p>
+									<div class="dns-ip panel-dns-ips">
+										{#each serverIPv4s as ip (ip)}
+											<CopyField label="A" value={ip} />
+										{/each}
+										{#each serverIPv6s as ip (ip)}
+											<CopyField label="AAAA" value={ip} />
+										{/each}
+									</div>
+									<p class="wbr-muted">
+										Then Check DNS. When DNS is green, verify the panel in a new tab, then approve closing
+										public IP access.
+									</p>
+								{:else}
+									<p class="wbr-muted">
+										Point an A/AAAA record for <code>{panel.domain}</code> at this server, then Check DNS.
+										When DNS is green, verify the panel in a new tab, then approve closing public IP access.
+									</p>
+								{/if}
+							</div>
+							<div class="panel-actions">
 								<button
 									class="wbr-btn wbr-btn-ghost sm"
 									type="button"
-									disabled={panelListenBusy || panelBusy}
-									onclick={() => void restrictPublicListen()}
+									disabled={panelDnsBusy}
+									onclick={() => void checkPanelDNS()}
 								>
-									<Icon name="lock" size={15} />
-									{panelListenBusy ? 'Restricting…' : 'Restrict public access'}
+									<Icon name="search" size={15} />
+									{panelDnsBusy ? 'Checking…' : 'Check DNS'}
 								</button>
-							{:else if panelDnsChecked}
-								<span class="panel-locked wbr-muted">Fix DNS, then Restrict appears</span>
-							{:else}
-								<span class="panel-locked wbr-muted">Check DNS first to close IP access</span>
-							{/if}
-							<button
-								class="wbr-btn wbr-btn-ghost sm"
-								type="button"
-								disabled={panelBusy || panelListenBusy}
-								onclick={() => void disablePanel()}
-							>
-								{panelBusy ? 'Working…' : 'Disable'}
-							</button>
-						</div>
-						{#if panelDnsError}<p class="wbr-error" role="alert">{panelDnsError}</p>{/if}
-						{#if panelDnsChecked}
-							<div class="panel-status" role="status">
-								<StatusPill
-									tone={panelDnsCanCert ? 'ok' : 'warn'}
-									label={panelDnsCanCert ? 'DNS ready' : 'DNS not ready'}
-								/>
+								{#if !panel.public_listen}
+									<span class="panel-locked wbr-muted">Public IP closed (localhost only)</span>
+								{:else if panelDnsChecked && panelDnsCanCert}
+									<button
+										class="wbr-btn wbr-btn-ghost sm"
+										type="button"
+										disabled={panelListenBusy || panelBusy}
+										onclick={() => void restrictPublicListen()}
+									>
+										<Icon name="lock" size={15} />
+										{panelListenBusy ? 'Restricting…' : 'Restrict public access'}
+									</button>
+								{:else if panelDnsChecked}
+									<span class="panel-locked wbr-muted">Fix DNS, then Restrict appears</span>
+								{:else}
+									<span class="panel-locked wbr-muted">Check DNS first to close IP access</span>
+								{/if}
+								<button
+									class="wbr-btn wbr-btn-ghost sm"
+									type="button"
+									disabled={panelBusy || panelListenBusy}
+									onclick={() => void disablePanel()}
+								>
+									{panelBusy ? 'Working…' : 'Disable'}
+								</button>
 							</div>
-						{/if}
-					</div>
-				{:else}
-					{#if panel?.domain}
-						<p class="wbr-muted panel-elsewhere">
-							Panel is at <code>{panel.domain}</code> under
-							<a href={`/sites/${encodeURIComponent(panel.parent_site || '')}/domains`}>
-								{panel.parent_site}
-							</a>. Enable below to move it here.
-						</p>
-					{/if}
-					<form class="panel-form" onsubmit={enablePanel}>
-						<label class="wbr-field">
-							<span>Subdomain label</span>
-							<input
-								bind:value={panelLabel}
-								placeholder="panel"
-								autocomplete="off"
-								spellcheck="false"
-								disabled={panelBusy}
-								required
-							/>
-							{#if panelPreview}
-								<span class="hint">Publishes at <code>{panelPreview}</code></span>
+							{#if panelDnsError}<p class="wbr-error" role="alert">{panelDnsError}</p>{/if}
+							{#if panelDnsChecked}
+								<div class="panel-status" role="status">
+									<StatusPill
+										tone={panelDnsCanCert ? 'ok' : 'warn'}
+										label={panelDnsCanCert ? 'DNS ready' : 'DNS not ready'}
+									/>
+								</div>
 							{/if}
-						</label>
-						<button class="wbr-btn" type="submit" disabled={panelBusy || !panelPreview}>
-							{panelBusy ? 'Enabling…' : 'Enable'}
-						</button>
-					</form>
-				{/if}
-			</Card>
+						</div>
+					{:else}
+						<form class="panel-form" onsubmit={enablePanel}>
+							<label class="wbr-field">
+								<span>Subdomain label</span>
+								<input
+									bind:value={panelLabel}
+									placeholder="panel"
+									autocomplete="off"
+									spellcheck="false"
+									disabled={panelBusy}
+									required
+								/>
+								{#if panelPreview}
+									<span class="hint">Publishes at <code>{panelPreview}</code></span>
+								{/if}
+							</label>
+							<button class="wbr-btn" type="submit" disabled={panelBusy || !panelPreview}>
+								{panelBusy ? 'Enabling…' : 'Enable'}
+							</button>
+						</form>
+					{/if}
+				</Card>
+			{/if}
 		{/if}
 	</div>
 </div>
@@ -649,6 +714,26 @@
 	.https-text span {
 		font-size: 0.85rem;
 		color: var(--muted);
+	}
+
+	.dns-ip {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+		align-items: center;
+		margin-bottom: 0.85rem;
+	}
+
+	.dns-ip-lead {
+		margin: 0;
+		width: 100%;
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+
+	.dns-ip-missing {
+		margin: 0 0 0.85rem;
+		font-size: 0.85rem;
 	}
 
 	.dns-form {
@@ -772,13 +857,17 @@
 	}
 
 	.panel-dns-note {
-		margin: 0;
+		display: grid;
+		gap: 0.45rem;
 		font-size: 0.85rem;
 	}
 
-	.panel-elsewhere {
-		margin: 0 0 0.85rem;
-		font-size: 0.85rem;
+	.panel-dns-note p {
+		margin: 0;
+	}
+
+	.panel-dns-ips {
+		margin-bottom: 0;
 	}
 
 	.panel-actions {

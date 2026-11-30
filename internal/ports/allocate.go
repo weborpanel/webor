@@ -1,4 +1,4 @@
-// Package ports allocates loopback TCP ports for site HTTP backends.
+// Package ports allocates loopback TCP ports for site app routes.
 package ports
 
 import (
@@ -9,29 +9,19 @@ import (
 	"github.com/weborpanel/webor/internal/config"
 )
 
-// UsedPorts returns the set of backend ports currently claimed in cfg.
-// Values are "site/backendID" labels.
+// UsedPorts returns the set of app-route ports currently claimed in cfg.
+// Values are "site/routeName" labels.
 func UsedPorts(cfg *config.Config) map[int]string {
 	out := map[int]string{}
 	if cfg == nil {
 		return out
 	}
 	for _, s := range cfg.Sites {
-		for _, b := range s.Backends {
-			if !b.Enabled || b.Port == 0 {
+		for _, r := range s.AppRoutes() {
+			if r.Port == 0 {
 				continue
 			}
-			out[b.Port] = s.Name + "/" + b.ID
-		}
-		// Legacy singular field (before NormalizeSiteBackends).
-		if s.Backend != nil && s.Backend.Enabled && s.Backend.Port != 0 {
-			if _, ok := out[s.Backend.Port]; !ok {
-				id := s.Backend.ID
-				if id == "" {
-					id = "api"
-				}
-				out[s.Backend.Port] = s.Name + "/" + id
-			}
+			out[r.Port] = s.Name + "/" + r.Name
 		}
 	}
 	return out

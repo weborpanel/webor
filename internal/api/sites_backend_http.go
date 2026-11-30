@@ -21,44 +21,46 @@ import (
 )
 
 func (s *Server) mountBackendRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/sites/{name}/backends", s.handleListBackends)
-	mux.HandleFunc("POST /api/sites/{name}/backends", s.handleCreateBackend)
-	mux.HandleFunc("GET /api/sites/{name}/backends/{id}", s.handleGetBackendByID)
-	mux.HandleFunc("PATCH /api/sites/{name}/backends/{id}", s.handlePatchBackendByID)
-	mux.HandleFunc("DELETE /api/sites/{name}/backends/{id}", s.handleDeleteBackendByID)
-	mux.HandleFunc("POST /api/sites/{name}/backends/{id}/deploy", s.handleDeployBackendByID)
-	mux.HandleFunc("POST /api/sites/{name}/backends/{id}/deploy-zip", s.handleDeployBackendZipByID)
-	mux.HandleFunc("POST /api/sites/{name}/backends/{id}/restart", s.handleRestartBackendByID)
-	mux.HandleFunc("GET /api/sites/{name}/backends/{id}/fs", s.handleListBackendFS)
+	mux.HandleFunc("GET /api/sites/{name}/routes", s.handleListBackends)
+	mux.HandleFunc("POST /api/sites/{name}/routes", s.handleCreateBackend)
+	mux.HandleFunc("GET /api/sites/{name}/routes/{id}", s.handleGetBackendByID)
+	mux.HandleFunc("PATCH /api/sites/{name}/routes/{id}", s.handlePatchBackendByID)
+	mux.HandleFunc("DELETE /api/sites/{name}/routes/{id}", s.handleDeleteBackendByID)
+	mux.HandleFunc("POST /api/sites/{name}/routes/{id}/deploy", s.handleDeployBackendByID)
+	mux.HandleFunc("POST /api/sites/{name}/routes/{id}/deploy-zip", s.handleDeployBackendZipByID)
+	mux.HandleFunc("POST /api/sites/{name}/routes/{id}/restart", s.handleRestartBackendByID)
+	mux.HandleFunc("GET /api/sites/{name}/routes/{id}/fs", s.handleListBackendFS)
 
-	// Legacy single-backend aliases (work when exactly one backend exists, or create the first).
-	mux.HandleFunc("GET /api/sites/{name}/backend", s.handleGetBackendLegacy)
-	mux.HandleFunc("POST /api/sites/{name}/backend", s.handleAttachBackendLegacy)
-	mux.HandleFunc("PATCH /api/sites/{name}/backend", s.handlePatchBackendLegacy)
-	mux.HandleFunc("DELETE /api/sites/{name}/backend", s.handleDetachBackendLegacy)
-	mux.HandleFunc("POST /api/sites/{name}/backend/deploy", s.handleDeployBackendLegacy)
-	mux.HandleFunc("POST /api/sites/{name}/backend/deploy-zip", s.handleDeployBackendZipLegacy)
+
 }
 
-func backendView(domain string, b *config.SiteBackend, active bool) map[string]any {
+func backendView(domain string, b *config.SiteRoute, active bool) map[string]any {
 	if b == nil || !b.Enabled {
 		return map[string]any{"enabled": false, "active": false}
 	}
-	config.NormalizeBackend(b)
-	return map[string]any{
+	config.NormalizeRoute(b)
+	out := map[string]any{
 		"enabled":   true,
-		"id":        b.ID,
-		"prefix":    b.Prefix,
-		"paths":     b.BackendPathPrefixes(),
+		"name":      b.Name,
+		"path":      b.Path,
+		"handler":   b.Handler,
+		"paths":     b.RoutePathPrefixes(),
 		"websocket": b.WebSocket,
 		"exec":      b.Exec,
 		"port":      b.Port,
 		"listen":    fmt.Sprintf("127.0.0.1:%d", b.Port),
 		"active":    active,
-		"dir":       "apis/" + b.ID,
-		"unit":      systemd.HTTPBackendUnitName(domain, b.ID),
+		"unit":      systemd.HTTPBackendUnitName(domain, b.Name),
 		"runtime":   runtimeView(b.Runtime),
+		"strip_prefix": b.StripPrefix,
+		"spa_fallback": b.SpaFallback,
 	}
+	if b.Handler == config.RouteHandlerStatic {
+		out["dir"] = b.Dir
+	} else {
+		out["dir"] = "apis/" + b.Name
+	}
+	return out
 }
 
 func (s *Server) handleListBackends(w http.ResponseWriter, r *http.Request) {
@@ -78,13 +80,13 @@ func (s *Server) handleListBackends(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	list := make([]map[string]any, 0, len(site.Backends))
-	for i := range site.Backends {
-		b := site.Backends[i]
-		active := s.httpBackendActive(name, b.ID)
+	list := make([]map[string]any, 0, len(site.Routes))
+	for i := range site.Routes {
+		b := site.Routes[i]
+		active := s.httpBackendActive(name, b.Name)
 		list = append(list, backendView(name, &b, active))
 	}
-	s.writeJSON(w, 200, map[string]any{"ok": true, "backends": list})
+	s.writeJSON(w, 200, map[string]any{"ok": true, "routes": list})
 }
 
 func (s *Server) handleCreateBackend(w http.ResponseWriter, r *http.Request) {
@@ -93,12 +95,16 @@ func (s *Server) handleCreateBackend(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
 	var body struct {
-		ID        string   `json:"id"`
-		Prefix    string   `json:"prefix"`
-		Paths     []string `json:"paths"`
-		WebSocket *bool    `json:"websocket"`
-		Exec      string   `json:"exec"`
-		Port      int      `json:"port"`
+		Name        string   `json:"name"`
+		Path        string   `json:"path"`
+		Paths       []string `json:"paths"`
+		Handler     string   `json:"handler"`
+		WebSocket   *bool    `json:"websocket"`
+		Exec        string   `json:"exec"`
+		Port        int      `json:"port"`
+		Dir         string   `json:"dir"`
+		SpaFallback *bool    `json:"spa_fallback"`
+		StripPrefix *bool    `json:"strip_prefix"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.Port != 0 {
@@ -122,8 +128,8 @@ func (s *Server) handleCreateBackend(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 400, "backend is only supported on static sites")
 		return
 	}
-	if len(site.EnabledBackends()) >= config.MaxBackends {
-		s.writeErr(w, 400, fmt.Sprintf("at most %d backends allowed", config.MaxBackends))
+	if len(site.AppRoutes()) >= config.MaxBackends {
+		s.writeErr(w, 400, fmt.Sprintf("at most %d app routes allowed", config.MaxBackends))
 		return
 	}
 
@@ -131,46 +137,97 @@ func (s *Server) handleCreateBackend(w http.ResponseWriter, r *http.Request) {
 	if body.WebSocket != nil {
 		ws = *body.WebSocket
 	}
-	port, err := ports.Allocate(cfg)
-	if err != nil {
-		s.writeErr(w, 500, err.Error())
-		return
+	handler := strings.ToLower(strings.TrimSpace(body.Handler))
+	if handler == "" {
+		handler = config.RouteHandlerApp
 	}
-	b := config.SiteBackend{
+	path := body.Path
+	b := config.SiteRoute{
+		Name:      strings.TrimSpace(body.Name),
 		Enabled:   true,
-		Prefix:    body.Prefix,
+		Handler:   handler,
+		Path:      path,
 		Paths:     body.Paths,
 		WebSocket: ws,
 		Exec:      body.Exec,
-		Port:      port,
+		Dir:       body.Dir,
+	}
+	if body.SpaFallback != nil {
+		b.SpaFallback = *body.SpaFallback
+	}
+	if body.StripPrefix != nil {
+		b.StripPrefix = *body.StripPrefix
+	}
+	if handler == config.RouteHandlerApp {
+		port, err := ports.Allocate(cfg)
+		if err != nil {
+			s.writeErr(w, 500, err.Error())
+			return
+		}
+		b.Port = port
 	}
 	// IDs are always auto-generated from the path; never ask the user for one.
-	config.NormalizeBackend(&b)
-	b.ID = config.UniqueBackendID(b.ID, func(id string) bool {
-		_, _, exists := site.FindBackend(id)
-		return exists
+	config.NormalizeRoute(&b)
+	if b.Name == "" {
+		b.Name = config.RouteNameFromPath(b.Path)
+	}
+	// Whole-host app replaces the static catch-all at "/".
+	base := make([]config.SiteRoute, 0, len(site.Routes))
+	for _, existing := range site.Routes {
+		if b.Handler == config.RouteHandlerApp {
+			ownsRoot := false
+			for _, pref := range b.RoutePathPrefixes() {
+				if pref == "/" {
+					ownsRoot = true
+					break
+				}
+			}
+			if ownsRoot && existing.Handler == config.RouteHandlerStatic {
+				skip := false
+				for _, pref := range existing.RoutePathPrefixes() {
+					if pref == "/" {
+						skip = true
+						break
+					}
+				}
+				if skip {
+					continue
+				}
+			}
+		}
+		base = append(base, existing)
+	}
+	b.Name = config.UniqueRouteName(b.Name, func(id string) bool {
+		for _, existing := range base {
+			if strings.EqualFold(existing.Name, id) {
+				return true
+			}
+		}
+		return false
 	})
-	trial := append(append([]config.SiteBackend{}, site.Backends...), b)
-	if err := config.ValidateSiteBackends(config.SiteTypeStatic, trial); err != nil {
+	trial := append(append([]config.SiteRoute{}, base...), b)
+	if err := config.ValidateSiteRoutes(config.SiteTypeStatic, trial); err != nil {
 		s.writeErr(w, 400, err.Error())
 		return
 	}
-	cfg.Sites[idx].Backends = trial
+	cfg.Sites[idx].Routes = trial
 	if err := config.Save(s.configPath(), cfg); err != nil {
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	if _, err := s.ensureHTTPBackend(cfg.Sites[idx], b); err != nil {
-		_ = err
+	if b.Handler == config.RouteHandlerApp {
+		if _, err := s.ensureHTTPBackend(cfg.Sites[idx], b); err != nil {
+			_ = err
+		}
 	}
 	if err := s.applyCaddy(cfg); err != nil {
 		s.writeErr(w, 500, "caddy reload: "+err.Error())
 		return
 	}
-	active := s.httpBackendActive(name, b.ID)
+	active := b.Handler == config.RouteHandlerApp && s.httpBackendActive(name, b.Name)
 	s.writeJSON(w, 200, map[string]any{
-		"ok":      true,
-		"backend": backendView(name, &b, active),
+		"ok":    true,
+		"route": backendView(name, &b, active),
 	})
 }
 
@@ -192,13 +249,13 @@ func (s *Server) handleGetBackendByID(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	b, _, ok := site.FindBackend(id)
+	b, _, ok := site.FindRoute(id)
 	if !ok {
 		s.writeErr(w, 404, "backend not found")
 		return
 	}
-	active := s.httpBackendActive(name, b.ID)
-	s.writeJSON(w, 200, map[string]any{"ok": true, "backend": backendView(name, &b, active)})
+	active := s.httpBackendActive(name, b.Name)
+	s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, &b, active)})
 }
 
 func (s *Server) handlePatchBackendByID(w http.ResponseWriter, r *http.Request) {
@@ -229,16 +286,16 @@ func (s *Server) handlePatchBackendByID(w http.ResponseWriter, r *http.Request) 
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	b, bIdx, ok := site.FindBackend(id)
+	b, bIdx, ok := site.FindRoute(id)
 	if !ok {
 		s.writeErr(w, 404, "backend not found")
 		return
 	}
 	applyBackendPatch(&b, patch)
-	config.NormalizeBackend(&b)
-	trial := append([]config.SiteBackend{}, site.Backends...)
+	config.NormalizeRoute(&b)
+	trial := append([]config.SiteRoute{}, site.Routes...)
 	trial[bIdx] = b
-	if err := config.ValidateSiteBackends(config.SiteTypeStatic, trial); err != nil {
+	if err := config.ValidateSiteRoutes(config.SiteTypeStatic, trial); err != nil {
 		s.writeErr(w, 400, err.Error())
 		return
 	}
@@ -248,7 +305,7 @@ func (s *Server) handlePatchBackendByID(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	cfg.Sites[idx].Backends = trial
+	cfg.Sites[idx].Routes = trial
 	if err := config.Save(s.configPath(), cfg); err != nil {
 		s.writeErr(w, 500, err.Error())
 		return
@@ -261,8 +318,8 @@ func (s *Server) handlePatchBackendByID(w http.ResponseWriter, r *http.Request) 
 		s.writeErr(w, 500, "caddy reload: "+err.Error())
 		return
 	}
-	active := s.httpBackendActive(name, b.ID)
-	s.writeJSON(w, 200, map[string]any{"ok": true, "backend": backendView(name, &b, active)})
+	active := s.httpBackendActive(name, b.Name)
+	s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, &b, active)})
 }
 
 func (s *Server) handleDeleteBackendByID(w http.ResponseWriter, r *http.Request) {
@@ -284,13 +341,13 @@ func (s *Server) handleDeleteBackendByID(w http.ResponseWriter, r *http.Request)
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	_, bIdx, ok := site.FindBackend(id)
+	_, bIdx, ok := site.FindRoute(id)
 	if !ok {
-		s.writeJSON(w, 200, map[string]any{"ok": true, "backend": backendView(name, nil, false)})
+		s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, nil, false)})
 		return
 	}
 	_ = s.removeHTTPBackend(name, id)
-	cfg.Sites[idx].Backends = append(site.Backends[:bIdx], site.Backends[bIdx+1:]...)
+	cfg.Sites[idx].Routes = append(site.Routes[:bIdx], site.Routes[bIdx+1:]...)
 	if err := config.Save(s.configPath(), cfg); err != nil {
 		s.writeErr(w, 500, err.Error())
 		return
@@ -299,7 +356,7 @@ func (s *Server) handleDeleteBackendByID(w http.ResponseWriter, r *http.Request)
 		s.writeErr(w, 500, "caddy reload: "+err.Error())
 		return
 	}
-	s.writeJSON(w, 200, map[string]any{"ok": true, "backend": backendView(name, nil, false)})
+	s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, nil, false)})
 }
 
 func (s *Server) handleRestartBackendByID(w http.ResponseWriter, r *http.Request) {
@@ -320,7 +377,7 @@ func (s *Server) handleRestartBackendByID(w http.ResponseWriter, r *http.Request
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	b, _, ok := site.FindBackend(id)
+	b, _, ok := site.FindRoute(id)
 	if !ok {
 		s.writeErr(w, 404, "backend not found")
 		return
@@ -332,7 +389,7 @@ func (s *Server) handleRestartBackendByID(w http.ResponseWriter, r *http.Request
 	active := s.httpBackendActive(name, id)
 	s.writeJSON(w, 200, map[string]any{
 		"ok":      true,
-		"backend": backendView(name, &b, active),
+		"route": backendView(name, &b, active),
 	})
 }
 
@@ -363,7 +420,7 @@ func (s *Server) handleListBackendFS(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	if _, _, ok := site.FindBackend(id); !ok {
+	if _, _, ok := site.FindRoute(id); !ok {
 		s.writeErr(w, 404, "backend not found")
 		return
 	}
@@ -381,13 +438,13 @@ func (s *Server) handleListBackendFS(w http.ResponseWriter, r *http.Request) {
 
 // --- legacy single-backend wrappers ---
 
-func (s *Server) legacySingleBackend(site config.Site) (config.SiteBackend, error) {
-	enabled := site.EnabledBackends()
+func (s *Server) legacySingleBackend(site config.Site) (config.SiteRoute, error) {
+	enabled := site.AppRoutes()
 	if len(enabled) == 0 {
-		return config.SiteBackend{}, fmt.Errorf("backend not attached")
+		return config.SiteRoute{}, fmt.Errorf("backend not attached")
 	}
 	if len(enabled) > 1 {
-		return config.SiteBackend{}, fmt.Errorf("multiple backends configured; use /backends/{id}")
+		return config.SiteRoute{}, fmt.Errorf("multiple app routes configured; use /routes/{name}")
 	}
 	return enabled[0], nil
 }
@@ -409,18 +466,18 @@ func (s *Server) handleGetBackendLegacy(w http.ResponseWriter, r *http.Request) 
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	enabled := site.EnabledBackends()
+	enabled := site.AppRoutes()
 	if len(enabled) == 0 {
-		s.writeJSON(w, 200, map[string]any{"ok": true, "backend": backendView(name, nil, false)})
+		s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, nil, false)})
 		return
 	}
 	if len(enabled) > 1 {
-		s.writeErr(w, 409, "multiple backends configured; use GET /backends")
+		s.writeErr(w, 409, "multiple app routes configured; use GET /routes")
 		return
 	}
 	b := enabled[0]
-	active := s.httpBackendActive(name, b.ID)
-	s.writeJSON(w, 200, map[string]any{"ok": true, "backend": backendView(name, &b, active)})
+	active := s.httpBackendActive(name, b.Name)
+	s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, &b, active)})
 }
 
 func (s *Server) handleAttachBackendLegacy(w http.ResponseWriter, r *http.Request) {
@@ -440,8 +497,8 @@ func (s *Server) handleAttachBackendLegacy(w http.ResponseWriter, r *http.Reques
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	if len(site.EnabledBackends()) > 0 {
-		s.writeErr(w, 409, "backend already attached; use POST /backends to add another")
+	if len(site.AppRoutes()) > 0 {
+		s.writeErr(w, 409, "route already attached; use POST /routes to add another")
 		return
 	}
 	s.handleCreateBackend(w, r)
@@ -473,7 +530,7 @@ func (s *Server) handlePatchBackendLegacy(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-	r.SetPathValue("id", b.ID)
+	r.SetPathValue("id", b.Name)
 	s.handlePatchBackendByID(w, r)
 }
 
@@ -494,16 +551,16 @@ func (s *Server) handleDetachBackendLegacy(w http.ResponseWriter, r *http.Reques
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	enabled := site.EnabledBackends()
+	enabled := site.AppRoutes()
 	if len(enabled) == 0 {
-		s.writeJSON(w, 200, map[string]any{"ok": true, "backend": backendView(name, nil, false)})
+		s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, nil, false)})
 		return
 	}
 	if len(enabled) > 1 {
-		s.writeErr(w, 409, "multiple backends configured; use DELETE /backends/{id}")
+		s.writeErr(w, 409, "multiple app routes configured; use DELETE /routes/{name}")
 		return
 	}
-	r.SetPathValue("id", enabled[0].ID)
+	r.SetPathValue("id", enabled[0].Name)
 	s.handleDeleteBackendByID(w, r)
 }
 
@@ -528,7 +585,7 @@ func (s *Server) handleDeployBackendLegacy(w http.ResponseWriter, r *http.Reques
 		s.writeErr(w, 400, err.Error())
 		return
 	}
-	s.deployBackendBinary(w, r, b.ID)
+	s.deployBackendBinary(w, r, b.Name)
 }
 
 func (s *Server) handleDeployBackendZipLegacy(w http.ResponseWriter, r *http.Request) {
@@ -552,18 +609,20 @@ func (s *Server) handleDeployBackendZipLegacy(w http.ResponseWriter, r *http.Req
 		s.writeErr(w, 400, err.Error())
 		return
 	}
-	s.deployBackendZip(w, r, b.ID)
+	s.deployBackendZip(w, r, b.Name)
 }
 
 // --- shared deploy / helpers ---
 
 type backendPatch struct {
-	Prefix       *string
+	Path         *string
 	Paths        []string
 	PathsSet     bool
 	WebSocket    *bool
 	Exec         *string
 	Port         int
+	SpaFallback  *bool
+	StripPrefix  *bool
 	RuntimeKind  *string
 	RuntimeVer   *string
 	RuntimeCmd   *string
@@ -577,10 +636,20 @@ func decodeBackendPatch(r *http.Request) (backendPatch, error) {
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil && err != io.EOF {
 		return body, fmt.Errorf("invalid json")
 	}
-	if v, ok := raw["prefix"]; ok {
+	if v, ok := raw["path"]; ok {
 		var p string
 		_ = json.Unmarshal(v, &p)
-		body.Prefix = &p
+		body.Path = &p
+	}
+	if v, ok := raw["spa_fallback"]; ok {
+		var sp bool
+		_ = json.Unmarshal(v, &sp)
+		body.SpaFallback = &sp
+	}
+	if v, ok := raw["strip_prefix"]; ok {
+		var sp bool
+		_ = json.Unmarshal(v, &sp)
+		body.StripPrefix = &sp
 	}
 	if v, ok := raw["paths"]; ok {
 		_ = json.Unmarshal(v, &body.Paths)
@@ -625,15 +694,21 @@ func decodeBackendPatch(r *http.Request) (backendPatch, error) {
 	return body, nil
 }
 
-func applyBackendPatch(b *config.SiteBackend, body backendPatch) {
-	if body.Prefix != nil {
-		b.Prefix = *body.Prefix
+func applyBackendPatch(b *config.SiteRoute, body backendPatch) {
+	if body.Path != nil {
+		b.Path = *body.Path
 	}
 	if body.PathsSet {
 		b.Paths = body.Paths
 	}
 	if body.WebSocket != nil {
 		b.WebSocket = *body.WebSocket
+	}
+	if body.SpaFallback != nil {
+		b.SpaFallback = *body.SpaFallback
+	}
+	if body.StripPrefix != nil {
+		b.StripPrefix = *body.StripPrefix
 	}
 	if body.Exec != nil {
 		b.Exec = *body.Exec
@@ -680,7 +755,7 @@ func (s *Server) deployBackendBinary(w http.ResponseWriter, r *http.Request, id 
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
 		return
 	}
-	if _, _, ok := site.FindBackend(id); !ok {
+	if _, _, ok := site.FindRoute(id); !ok {
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
 		return
 	}
@@ -767,7 +842,7 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
 		return
 	}
-	if _, _, ok := site.FindBackend(id); !ok {
+	if _, _, ok := site.FindRoute(id); !ok {
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
 		return
 	}
@@ -840,15 +915,15 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 	})
 }
 
-func (s *Server) ensureHTTPBackend(site config.Site, backend config.SiteBackend) (*helper.EnsureHTTPBackendResult, error) {
+func (s *Server) ensureHTTPBackend(site config.Site, backend config.SiteRoute) (*helper.EnsureHTTPBackendResult, error) {
 	if !backend.Enabled {
 		return nil, fmt.Errorf("backend not set")
 	}
 	if s.HelperSocket != "" {
 		raw, _ := json.Marshal(ipc.EnsureHTTPBackendArgs{
 			Domain:    site.Name,
-			ID:        backend.ID,
-			Prefix:    backend.Prefix,
+			ID:        backend.Name,
+			Prefix:    backend.Path,
 			Paths:     backend.Paths,
 			WebSocket: backend.WebSocket,
 			Exec:      backend.Exec,
@@ -890,8 +965,8 @@ func (s *Server) removeHTTPBackend(domain, id string) error {
 }
 
 func (s *Server) removeAllHTTPBackends(site config.Site) {
-	for _, b := range site.EnabledBackends() {
-		_ = s.removeHTTPBackend(site.Name, b.ID)
+	for _, b := range site.AppRoutes() {
+		_ = s.removeHTTPBackend(site.Name, b.Name)
 	}
 }
 

@@ -12,7 +12,7 @@ Push CI-built artifacts straight to an **existing** Webor site. The Action never
 
 ## Workflow (new sites)
 
-Prefer **`kind: static`** for `public/` and **`kind: api`** for each serving path (`backend-id` from **Serving paths**).
+Deploy by **route target**. `web` is the static catch-all (`public/`); app routes use names like `api` (from **Serving paths**).
 
 ```yaml
 name: deploy
@@ -30,36 +30,35 @@ jobs:
           panel-url: ${{ vars.WEBOR_PANEL_URL }}
           token: ${{ secrets.WEBOR_TOKEN }}
           site: example.com
-          kind: static
-          path: dist
-      # optional: SPA + API or SSR stub
+          target: api
+          path: ./api-build
       - uses: weborpanel/deploy-action@v1
         with:
           panel-url: ${{ vars.WEBOR_PANEL_URL }}
           token: ${{ secrets.WEBOR_TOKEN }}
           site: example.com
-          kind: api
-          backend-id: api   # or root for path /
-          path: ./api-build
+          target: web
+          path: dist
 ```
 
-SSR (Next, etc.) uses the same `kind: api` against a serving path with prefix `/` (id typically `root`). Path scope is panel config; CI only needs the `backend-id`.
+SSR (Next, etc.) uses `target: web` when the whole-host app route owns `/`. Deploy API targets before `web` when both change.
 
-## Kinds
+Optional `kind` (`static` / `app` / `api` / `node` / `binary`) is a safety check only.
 
-| `kind` | Site | Artifact | Notes |
-|--------|------|----------|-------|
-| `static` | new sites (`type: static`) | dir or zip | Extracted into `public/` |
-| `api` | static + serving path | zip or binary | Requires `backend-id` |
-| `node` | legacy `type: app` | dir or zip | Grandfathered; prefer a serving path |
-| `binary` | legacy `type: app` | single executable | Grandfathered; prefer a serving path |
+## Targets
 
-See [decision 0013](../decisions/0013-serving-paths-onboarding.md).
+| `target` | Typical handler | Artifact | Notes |
+|----------|-----------------|----------|-------|
+| `web` | static (or app for SSR/`type: app`) | dir, zip, or binary | Static → `public/`; SSR/app → process |
+| `api` (or other name) | app | zip or binary | Serving path under `apis/<name>/` |
+
+See [decision 0013](../decisions/0013-serving-paths-onboarding.md) and [routes plan](../plans/routes-and-deploy-targets.md).
 
 ## Failures
 
 - Site missing → `site not found` (create it in the panel first)
-- Wrong `kind` for the site type → clear error
+- Unknown `target` → clear error
+- Optional `kind` mismatch with the route handler → clear error
 - Token for a different site / missing scope → 403
 
 ## Related

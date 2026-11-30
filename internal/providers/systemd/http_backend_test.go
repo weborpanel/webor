@@ -10,10 +10,10 @@ import (
 )
 
 func TestRenderHTTPBackendUnit(t *testing.T) {
-	backend := config.SiteBackend{
-		ID:        "api",
+	backend := config.SiteRoute{
+		Name:        "api",
 		Enabled:   true,
-		Prefix:    "/api",
+		Path:    "/api",
 		WebSocket: true,
 		Exec:      "./server",
 		Port:      20017,
@@ -22,7 +22,7 @@ func TestRenderHTTPBackendUnit(t *testing.T) {
 		Name:     "example.com",
 		Type:     config.SiteTypeStatic,
 		Limits:   config.Limits{MemoryMax: "512M", CPUQuota: "200%"},
-		Backends: []config.SiteBackend{backend},
+		Routes: []config.SiteRoute{backend},
 	}
 	name, body, err := systemd.RenderHTTPBackendUnit(site, backend)
 	if err != nil {
@@ -51,10 +51,11 @@ func TestRenderHTTPBackendUnit(t *testing.T) {
 }
 
 func TestRenderHTTPBackendUnitNode(t *testing.T) {
-	backend := config.SiteBackend{
-		ID:      "api",
+	backend := config.SiteRoute{
+		Name:      "api",
 		Enabled: true,
-		Prefix:  "/api",
+		Handler: config.RouteHandlerApp,
+		Path:  "/api",
 		Exec:    "server.js",
 		Port:    20018,
 		Runtime: &config.SiteRuntime{
@@ -65,7 +66,7 @@ func TestRenderHTTPBackendUnitNode(t *testing.T) {
 	site := config.Site{
 		Name:     "example.com",
 		Type:     config.SiteTypeStatic,
-		Backends: []config.SiteBackend{backend},
+		Routes: []config.SiteRoute{backend},
 	}
 	_, body, err := systemd.RenderHTTPBackendUnit(site, backend)
 	if err != nil {

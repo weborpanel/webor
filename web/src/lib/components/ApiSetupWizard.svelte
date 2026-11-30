@@ -9,9 +9,10 @@
 
 	type RuntimeMode = 'binary' | 'node' | 'custom';
 	type ArtifactKind = 'zip' | 'binary';
-	type BackendInfo = {
-		id?: string;
-		prefix?: string;
+	type RouteInfo = {
+		name?: string;
+		path?: string;
+		handler?: string;
 		unit?: string;
 		dir?: string;
 		active?: boolean;
@@ -21,7 +22,7 @@
 
 	type Props = {
 		nodeChoices?: { id: string; label: string }[];
-		ondone?: (backendId: string) => void;
+		ondone?: (routeName: string) => void;
 		oncancel?: () => void;
 	};
 
@@ -32,7 +33,7 @@
 
 	let step = $state(0);
 	let busy = $state(false);
-	let backend = $state.raw<BackendInfo | null>(null);
+	let backend = $state.raw<RouteInfo | null>(null);
 
 	// Step 1
 	let prefix = $state('/api');
@@ -60,13 +61,13 @@
 	let started = $state(false);
 	let logUnit = $state('');
 
-	let backendId = $derived(backend?.id || '');
-	let unitName = $derived(backend?.unit || (backendId ? `webor-backend-…-${backendId}.service` : ''));
-	let fsListUrl = $derived(backendId ? site.path(`/backends/${backendId}/fs`) : '');
+	let routeName = $derived(backend?.name || '');
+	let unitName = $derived(backend?.unit || (routeName ? `webor-backend-…-${routeName}.service` : ''));
+	let fsListUrl = $derived(routeName ? site.path(`/routes/${routeName}/fs`) : '');
 	let isNode = $derived(runtimeMode === 'node' || runtimeMode === 'custom');
 	let preferExt = $derived(isNode ? ['.js', '.mjs', '.cjs'] : ([] as string[]));
 	let logOptions = $derived.by(() => {
-		const opts = [{ value: `api:${backendId}`, label: 'This API' }];
+		const opts = [{ value: `api:${routeName}`, label: 'This API' }];
 		opts.push({ value: 'apis', label: 'All APIs' });
 		return opts;
 	});
@@ -94,13 +95,13 @@
 		}
 	}
 
-	async function createBackend() {
+	async function createRoute() {
 		busy = true;
 		try {
-			const r = await request<{ backend?: BackendInfo }>(site.path('/backends'), {
+			const r = await request<{ route?: RouteInfo }>(site.path('/routes'), {
 				method: 'POST',
 				json: {
-					prefix: prefix.trim() || '/api',
+					path: prefix.trim() || '/api', handler: 'app',
 					paths: parseExtraPaths(extraPaths),
 					websocket
 				}
@@ -109,9 +110,9 @@
 				toasts.error(r.data.error || 'Could not create API');
 				return false;
 			}
-			backend = r.data.backend ?? null;
-			if (backend?.id) logUnit = `api:${backend.id}`;
-			return !!backend?.id;
+			backend = r.data.route ?? null;
+			if (backend?.name) logUnit = `api:${backend.name}`;
+			return !!backend?.name;
 		} catch (e) {
 			toasts.error(errorMessage(e));
 			return false;
@@ -121,7 +122,7 @@
 	}
 
 	async function deployArtifact() {
-		if (!backendId || !upload) {
+		if (!routeName || !upload) {
 			toasts.error(artifactKind === 'zip' ? 'Choose a zip file' : 'Choose a binary file');
 			return false;
 		}
@@ -131,8 +132,8 @@
 			body.append('file', upload);
 			const path =
 				artifactKind === 'zip'
-					? site.path(`/backends/${backendId}/deploy-zip`)
-					: site.path(`/backends/${backendId}/deploy`);
+					? site.path(`/routes/${routeName}/deploy-zip`)
+					: site.path(`/routes/${routeName}/deploy`);
 			const r = await request(path, { method: 'POST', body });
 			if (!r.ok) {
 				toasts.error(r.data.error || 'Upload failed');
@@ -158,7 +159,7 @@
 	}
 
 	async function saveRuntime() {
-		if (!backendId) return false;
+		if (!routeName) return false;
 		if (!entry.trim()) {
 			toasts.error('Choose an entry file');
 			return false;
@@ -173,7 +174,7 @@
 			} else {
 				payload.runtime = { kind: 'node', version: nodeVersion };
 			}
-			const r = await request<{ backend?: BackendInfo }>(site.path(`/backends/${backendId}`), {
+			const r = await request<{ route?: RouteInfo }>(site.path(`/routes/${routeName}`), {
 				method: 'PATCH',
 				json: payload
 			});
@@ -181,7 +182,7 @@
 				toasts.error(r.data.error || 'Could not save runtime');
 				return false;
 			}
-			backend = r.data.backend ?? backend;
+			backend = r.data.route ?? backend;
 			toasts.success('Runtime saved');
 			return true;
 		} catch (e) {
@@ -193,13 +194,13 @@
 	}
 
 	async function startApi() {
-		if (!backendId) return;
+		if (!routeName) return;
 		busy = true;
 		try {
 			// Ensure latest exec/runtime before restart
 			if (!(await saveRuntime())) return;
-			const r = await request<{ backend?: BackendInfo }>(
-				site.path(`/backends/${backendId}/restart`),
+			const r = await request<{ route?: RouteInfo }>(
+				site.path(`/routes/${routeName}/restart`),
 				{ method: 'POST' }
 			);
 			if (!r.ok) {
@@ -207,9 +208,9 @@
 				started = true;
 				return;
 			}
-			backend = r.data.backend ?? backend;
+			backend = r.data.route ?? backend;
 			started = true;
-			logUnit = `api:${backendId}`;
+			logUnit = `api:${routeName}`;
 			toasts.success(backend?.active ? 'API running' : 'Start requested — check logs');
 		} catch (e) {
 			toasts.error(errorMessage(e));
@@ -237,17 +238,17 @@
 				toasts.error('Confirm that public/ will not be served');
 				return;
 			}
-			if (!backendId) {
-				const ok = await createBackend();
+			if (!routeName) {
+				const ok = await createRoute();
 				if (!ok) return;
 			} else {
 				// Update path if they went back
 				busy = true;
 				try {
-					const r = await request<{ backend?: BackendInfo }>(site.path(`/backends/${backendId}`), {
+					const r = await request<{ route?: RouteInfo }>(site.path(`/routes/${routeName}`), {
 						method: 'PATCH',
 						json: {
-							prefix: prefix.trim() || '/api',
+							path: prefix.trim() || '/api', handler: 'app',
 							paths: parseExtraPaths(extraPaths),
 							websocket
 						}
@@ -256,7 +257,7 @@
 						toasts.error(r.data.error || 'Could not update path');
 						return;
 					}
-					backend = r.data.backend ?? backend;
+					backend = r.data.route ?? backend;
 				} catch (e) {
 					toasts.error(errorMessage(e));
 					return;
@@ -288,10 +289,10 @@
 	}
 
 	async function cancelWizard() {
-		if (backendId && !started) {
+		if (routeName && !started) {
 			// Best-effort cleanup of unused backend created mid-wizard
 			try {
-				await request(site.path(`/backends/${backendId}`), { method: 'DELETE' });
+				await request(site.path(`/routes/${routeName}`), { method: 'DELETE' });
 			} catch {
 				/* ignore */
 			}
@@ -340,7 +341,7 @@
 				<input type="checkbox" bind:checked={websocket} disabled={busy} />
 				<span>WebSocket support</span>
 			</label>
-			{#if unitName && backendId}
+			{#if unitName && routeName}
 				<p class="svc">Service will be <code>{unitName}</code></p>
 			{/if}
 		</div>
@@ -480,11 +481,11 @@
 				Start the unit and watch the journal. If it fails, go <strong>Back</strong>, fix the entry or
 				re-upload, then start again.
 			</p>
-			<button class="wbr-btn" type="button" disabled={busy || !backendId} onclick={() => void startApi()}>
+			<button class="wbr-btn" type="button" disabled={busy || !routeName} onclick={() => void startApi()}>
 				<Icon name="rocket" size={15} />
 				{busy ? 'Starting…' : started ? 'Restart API' : 'Start API'}
 			</button>
-			{#if started && backendId && logUnit}
+			{#if started && routeName && logUnit}
 				<div class="logs">
 					<ApiLogPanel bind:unit={logUnit} unitOptions={logOptions} compact follow={true} />
 				</div>
@@ -517,8 +518,8 @@
 			<button
 				type="button"
 				class="wbr-btn"
-				disabled={busy || !backendId}
-				onclick={() => backendId && ondone?.(backendId)}
+				disabled={busy || !routeName}
+				onclick={() => routeName && ondone?.(routeName)}
 			>
 				<Icon name="check" size={15} />
 				Done

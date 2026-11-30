@@ -14,11 +14,11 @@ func TestAllocateSkipsUsed(t *testing.T) {
 			{
 				Name: "a.example.com",
 				Type: config.SiteTypeStatic,
-				Backends: []config.SiteBackend{
+				Routes: []config.SiteRoute{
 					{
-						ID:      "api",
+						Name:      "api",
 						Enabled: true,
-						Prefix:  "/api",
+						Path:  "/api",
 						Exec:    "./server",
 						Port:    config.BackendPortMin,
 					},
@@ -42,9 +42,9 @@ func TestAllocateMultipleBackendsSameSite(t *testing.T) {
 			{
 				Name: "a.example.com",
 				Type: config.SiteTypeStatic,
-				Backends: []config.SiteBackend{
-					{ID: "api", Enabled: true, Prefix: "/api", Exec: "./server", Port: config.BackendPortMin},
-					{ID: "ssr", Enabled: true, Prefix: "/ssr", Exec: "./server", Port: config.BackendPortMin + 1},
+				Routes: []config.SiteRoute{
+					{Name: "api", Handler: config.RouteHandlerApp, Enabled: true, Path: "/api", Exec: "./server", Port: config.BackendPortMin},
+					{Name: "ssr", Handler: config.RouteHandlerApp, Enabled: true, Path: "/ssr", Exec: "./server", Port: config.BackendPortMin + 1},
 				},
 			},
 		},
@@ -63,9 +63,9 @@ func TestUsedPorts(t *testing.T) {
 		Sites: []config.Site{
 			{
 				Name: "x.com",
-				Backends: []config.SiteBackend{
-					{ID: "api", Enabled: true, Port: 20005},
-					{ID: "ssr", Enabled: false, Port: 20006},
+				Routes: []config.SiteRoute{
+					{Name: "api", Handler: config.RouteHandlerApp, Enabled: true, Port: 20005},
+					{Name: "ssr", Handler: config.RouteHandlerApp, Enabled: false, Port: 20006},
 				},
 			},
 		},

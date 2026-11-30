@@ -61,10 +61,8 @@ type Site struct {
 	Cache     string         `yaml:"cache,omitempty"`
 	// HTTPS enables automatic TLS for this site when the panel is not force-disabling HTTPS.
 	HTTPS bool `yaml:"https,omitempty"`
-	// Backend is legacy singular HTTP API; migrated into Backends on load.
-	Backend  *SiteBackend  `yaml:"backend,omitempty"`
-	Backends []SiteBackend `yaml:"backends,omitempty"` // HTTP APIs on a static site
-	Limits   Limits        `yaml:"limits,omitempty"`
+	Routes []SiteRoute `yaml:"routes,omitempty"` // path handlers (static files and/or apps)
+	Limits Limits      `yaml:"limits,omitempty"`
 	Cron    []CronJob    `yaml:"cron,omitempty"`
 	Jobs    []Job        `yaml:"jobs,omitempty"` // long-running Type=simple services
 	Extra   map[string]string `yaml:"extra,omitempty"`
@@ -115,7 +113,7 @@ func Parse(data []byte) (*Config, error) {
 	}
 	for i := range c.Sites {
 		NormalizeSiteDatabases(&c.Sites[i])
-		NormalizeSiteBackends(&c.Sites[i])
+		NormalizeSiteRoutes(&c.Sites[i])
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -127,7 +125,7 @@ func Parse(data []byte) (*Config, error) {
 func Save(path string, c *Config) error {
 	for i := range c.Sites {
 		NormalizeSiteDatabases(&c.Sites[i])
-		NormalizeSiteBackends(&c.Sites[i])
+		NormalizeSiteRoutes(&c.Sites[i])
 	}
 	if err := c.Validate(); err != nil {
 		return err
@@ -230,7 +228,7 @@ func (c *Config) Validate() error {
 		if err := ValidateLimits(s.Limits); err != nil {
 			return fmt.Errorf("%s.limits: %w", prefix, err)
 		}
-		if err := ValidateSiteBackends(s.Type, s.Backends); err != nil {
+		if err := ValidateSiteRoutes(s.Type, s.Routes); err != nil {
 			return fmt.Errorf("%s: %w", prefix, err)
 		}
 		if s.Runtime != nil {
@@ -300,14 +298,14 @@ func (c *Config) Validate() error {
 	}
 	seenPorts := map[int]string{}
 	for i, s := range c.Sites {
-		for j, b := range s.Backends {
-			if !b.Enabled || b.Port == 0 {
+		for j, r := range s.Routes {
+			if !r.Enabled || r.Handler != RouteHandlerApp || r.Port == 0 {
 				continue
 			}
-			p := b.Port
-			label := fmt.Sprintf("%s/%s", s.Name, b.ID)
+			p := r.Port
+			label := fmt.Sprintf("%s/%s", s.Name, r.Name)
 			if other, ok := seenPorts[p]; ok {
-				return fmt.Errorf("sites[%d].backends[%d].port: %d already used by %q", i, j, p, other)
+				return fmt.Errorf("sites[%d].routes[%d].port: %d already used by %q", i, j, p, other)
 			}
 			seenPorts[p] = label
 		}
