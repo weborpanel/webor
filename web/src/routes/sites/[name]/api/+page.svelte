@@ -41,6 +41,7 @@
 		path?: string;
 		dir?: string;
 		serving?: boolean;
+		spa_fallback?: boolean;
 	};
 
 	let backends = $state.raw<RouteInfo[]>([]);
@@ -49,6 +50,7 @@
 	let loading = $state(true);
 	let loadError = $state('');
 	let busy = $state(false);
+	let spaBusy = $state(false);
 	let saving = $state(false);
 	let savingRun = $state(false);
 	let deploying = $state(false);
@@ -81,6 +83,7 @@
 	);
 	let isRootPrefix = $derived((prefix.trim() || '/api') === '/');
 	let staticRootDir = $derived(staticRoot?.dir || 'public/');
+	let spaFallbackOn = $derived(!!staticRoot?.spa_fallback);
 	let selectedPublicUrl = $derived.by(() => {
 		const p = (selected?.path || '/api').replace(/\/$/, '') || '';
 		return p === '' || p === '/' ? `https://${site.name}` : `https://${site.name}${p}`;
@@ -216,6 +219,26 @@
 		await load();
 		selectRoute(id);
 		void overview.refresh();
+	}
+
+	async function setSpaFallback(on: boolean) {
+		spaBusy = true;
+		try {
+			const r = await request(site.path('/routes/web'), {
+				method: 'PATCH',
+				json: { spa_fallback: on }
+			});
+			if (!r.ok) {
+				toasts.error(r.data.error || 'Could not update SPA fallback');
+				return;
+			}
+			staticRoot = staticRoot ? { ...staticRoot, spa_fallback: on } : { spa_fallback: on };
+			toasts.success(on ? 'SPA fallback enabled' : 'SPA fallback disabled');
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			spaBusy = false;
+		}
 	}
 
 	async function restartSelected() {
@@ -418,6 +441,21 @@
 			<code>kind: api</code> and the path’s <code>target</code>.
 		</p>
 
+		{#snippet spaFallbackToggle()}
+			<label class="toggle">
+				<input
+					type="checkbox"
+					checked={spaFallbackOn}
+					disabled={spaBusy || busy || loading}
+					onchange={(e) => void setSpaFallback(e.currentTarget.checked)}
+				/>
+				<span>
+					<strong>SPA fallback</strong>
+					<small>Unknown paths serve <code>index.html</code> so client routes like <code>/about</code> work.</small>
+				</span>
+			</label>
+		{/snippet}
+
 		{#if loadError}<p class="wbr-error">{loadError}</p>{/if}
 
 		{#if loading && backends.length === 0 && !showAdd}
@@ -429,6 +467,7 @@
 					Root <code>/</code> serves files from <code>{staticRootDir}</code>. Manage files under Files. Add
 					a path only if you need a Node or binary process.
 				</p>
+				{@render spaFallbackToggle()}
 				<div class="static-actions">
 					<a class="wbr-btn wbr-btn-ghost sm" href={site.href('/files')}>
 						<Icon name="folder" size={14} />
@@ -459,6 +498,11 @@
 				}}
 			/>
 		{:else}
+			{#if staticRoot}
+				<div class="spa-strip">
+					{@render spaFallbackToggle()}
+				</div>
+			{/if}
 			<div class="split">
 				<aside class="rail" aria-label="Serving paths">
 					{#if !atCap}
@@ -841,6 +885,12 @@
 
 	.static-detail {
 		padding-top: 0.15rem;
+	}
+
+	.spa-strip {
+		margin-bottom: 0.85rem;
+		padding: 0.55rem 0;
+		border-bottom: 1px solid var(--border);
 	}
 
 	.back-list {

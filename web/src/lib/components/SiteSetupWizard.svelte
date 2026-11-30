@@ -58,7 +58,13 @@
 			toasts.error(pr.data.error || 'Could not set runtime on stub');
 		}
 		if (mode === 'spa-api') {
-			await request(site.path('/routes/web'), { method: 'PATCH', json: { spa_fallback: true } });
+			const spa = await request(site.path('/routes/web'), {
+				method: 'PATCH',
+				json: { spa_fallback: true }
+			});
+			if (!spa.ok) {
+				toasts.error(spa.data.error || 'Could not enable SPA fallback');
+			}
 		}
 		return id;
 	}
@@ -72,6 +78,13 @@
 		try {
 			if (mode === 'static') {
 				markDone();
+				const spa = await request(site.path('/routes/web'), {
+					method: 'PATCH',
+					json: { spa_fallback: true }
+				});
+				if (!spa.ok) {
+					toasts.error(spa.data.error || 'Could not enable SPA fallback');
+				}
 				toasts.success('Site ready for static files');
 				ondone?.();
 				await goto(site.href('/files'));

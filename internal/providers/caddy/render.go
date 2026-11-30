@@ -175,12 +175,20 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 					}
 					fsRoot := filepath.Join(sites.Root(site.Name), dir)
 					if r.SpaFallback {
+						// Caddyfile "try_files {path} /index.html" adapts to a file
+						// matcher + rewrite, not an http.handlers.try_files module.
 						handle = append(handle, map[string]any{
 							"handler": "subroute",
 							"routes": []map[string]any{
 								{
+									"match": []map[string]any{{
+										"file": map[string]any{
+											"root":      fsRoot,
+											"try_files": []string{"{http.request.uri.path}", "/index.html"},
+										},
+									}},
 									"handle": []map[string]any{
-										{"handler": "try_files", "try_files": []string{"{http.request.uri.path}", "/index.html"}},
+										{"handler": "rewrite", "uri": "{http.matchers.file.relative}"},
 									},
 								},
 								{

@@ -102,9 +102,10 @@ func (s *Server) handleListBackends(w http.ResponseWriter, r *http.Request) {
 					dir = "public"
 				}
 				out["static_root"] = map[string]any{
-					"path":    "/",
-					"dir":     dir,
-					"serving": true,
+					"path":         "/",
+					"dir":          dir,
+					"serving":      true,
+					"spa_fallback": cp.SpaFallback,
 				}
 				break
 			}
@@ -337,15 +338,18 @@ func (s *Server) handlePatchBackendByID(w http.ResponseWriter, r *http.Request) 
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	if _, err := s.ensureHTTPBackend(cfg.Sites[idx], b); err != nil {
-		s.writeErr(w, 400, err.Error())
-		return
+	// Static routes have no process unit — only app handlers need ensureHTTPBackend.
+	if b.Handler == config.RouteHandlerApp {
+		if _, err := s.ensureHTTPBackend(cfg.Sites[idx], b); err != nil {
+			s.writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	if err := s.applyCaddy(cfg); err != nil {
 		s.writeErr(w, 500, "caddy reload: "+err.Error())
 		return
 	}
-	active := s.httpBackendActive(name, b.Name)
+	active := b.Handler == config.RouteHandlerApp && s.httpBackendActive(name, b.Name)
 	s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, &b, active)})
 }
 

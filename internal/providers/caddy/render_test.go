@@ -86,6 +86,47 @@ sites:
 	}
 }
 
+func TestRenderStaticSpaFallback(t *testing.T) {
+	cfg, err := config.Parse([]byte(`
+version: 1
+panel:
+  port: 0
+sites:
+  - name: spa.example.com
+    type: static
+    root: public
+    routes:
+      - name: web
+        handler: static
+        path: /
+        dir: public
+        spa_fallback: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := caddy.Render(cfg, caddy.RenderOptions{DisableHTTPS: true, HTTPListen: ":8080"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, `"try_files"`) {
+		t.Fatalf("missing try_files matcher: %s", s)
+	}
+	if !strings.Contains(s, "/index.html") {
+		t.Fatalf("missing index.html fallback: %s", s)
+	}
+	if !strings.Contains(s, `"handler": "rewrite"`) || !strings.Contains(s, "{http.matchers.file.relative}") {
+		t.Fatalf("missing rewrite to matched file: %s", s)
+	}
+	if strings.Contains(s, `"handler": "try_files"`) {
+		t.Fatalf("try_files must be a file matcher, not a handler: %s", s)
+	}
+	if !strings.Contains(s, "/srv/sites/spa.example.com/public") {
+		t.Fatalf("missing file root: %s", s)
+	}
+}
+
 func TestRenderStaticBackendWholeHost(t *testing.T) {
 	cfg, err := config.Parse([]byte(`
 version: 1
