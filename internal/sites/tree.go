@@ -8,16 +8,17 @@ import (
 )
 
 // Allowlisted site trees for the Files manager. Never includes site root,
-// data/, releases/, bin/, tmp/, or apis/.
+// data/, releases/, bin/, tmp/, or apis/. errors/ holds optional HTML error pages.
 const (
 	TreePublic    = "public"
 	TreeCrons     = "crons"
 	TreeProcesses = "processes"
 	TreeLogs      = "logs"
+	TreeErrors    = "errors"
 )
 
 // AllowedTrees is the closed set of browseable trees.
-var AllowedTrees = []string{TreePublic, TreeCrons, TreeProcesses, TreeLogs}
+var AllowedTrees = []string{TreePublic, TreeCrons, TreeProcesses, TreeLogs, TreeErrors}
 
 // NormalizeTree returns a canonical allowlisted tree name.
 // Empty input defaults to public (backward compatible). Unknown values error.
@@ -27,7 +28,7 @@ func NormalizeTree(tree string) (string, error) {
 		return TreePublic, nil
 	}
 	switch t {
-	case TreePublic, TreeCrons, TreeProcesses, TreeLogs:
+	case TreePublic, TreeCrons, TreeProcesses, TreeLogs, TreeErrors:
 		return t, nil
 	default:
 		return "", fmt.Errorf("tree %q is not allowed", tree)
@@ -50,6 +51,8 @@ func TreeRoot(domain, tree string) (string, error) {
 		return ProcessesRoot(domain), nil
 	case TreeLogs:
 		return Logs(domain), nil
+	case TreeErrors:
+		return Errors(domain), nil
 	default:
 		return "", fmt.Errorf("tree %q is not allowed", tree)
 	}

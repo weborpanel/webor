@@ -64,6 +64,7 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 	}
 
 	var routes []map[string]any
+	var errorRoutes []map[string]any
 	loggerNames := map[string]string{}
 	accessLoggers := map[string]any{}
 
@@ -83,6 +84,8 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 	}
 	for _, site := range cfg.Sites {
 		hosts := append([]string{site.Name}, site.Aliases...)
+		hasStatic := false
+		hasProxy := false
 		if site.Type == config.SiteTypeStatic || site.Type == config.SiteTypeApp {
 			loggerID := accessLoggerID(site.Name)
 			accessPath := logging.SiteCurrentPath(site.Name, logging.StreamAccess)
@@ -151,6 +154,7 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 					if r.Port <= 0 {
 						continue
 					}
+					hasProxy = true
 					proxy := reverseProxyHandler(fmt.Sprintf("127.0.0.1:%d", r.Port), r.WebSocket)
 					if r.StripPrefix && !sp.whole {
 						handle = append(handle, map[string]any{
@@ -169,6 +173,7 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 					if appOwnsHost && sp.whole {
 						continue
 					}
+					hasStatic = true
 					dir := strings.TrimSpace(r.Dir)
 					if dir == "" {
 						dir = "public"
@@ -213,6 +218,7 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 				})
 			}
 		case config.SiteTypeApp:
+			hasProxy = true
 			dial := "unix/" + sites.AppSocket(site.Name)
 			routes = append(routes, map[string]any{
 				"match": []map[string]any{{"host": hosts}},
@@ -228,6 +234,7 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 		default:
 			// container / unknown: skip
 		}
+		errorRoutes = append(errorRoutes, siteErrorRoutes(hosts, sites.Errors(site.Name), hasStatic, hasProxy)...)
 	}
 	if len(routes) == 0 {
 		return nil, fmt.Errorf("no panel domain or static/app sites to render")
@@ -236,6 +243,9 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 	server := map[string]any{
 		"listen": []string{listen},
 		"routes": routes,
+	}
+	if len(errorRoutes) > 0 {
+		server["errors"] = map[string]any{"routes": errorRoutes}
 	}
 	if opt.DisableHTTPS {
 		server["automatic_https"] = map[string]any{"disable": true}
@@ -288,6 +298,94 @@ func accessLoggerID(domain string) string {
 		out = "site"
 	}
 	return "site_" + out
+}
+
+// proxyErrorHTML is the built-in page when a proxied site has no errors/50x.html.
+// Self-contained: no external fonts or images, since it is shown while the app is down.
+const proxyErrorHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site unavailable</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #0f1419;
+    color: #e7eef3;
+    font-family: system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 28rem; padding: 2rem; }
+  h1 { margin: 0 0 0.5rem; font-size: 1.25rem; font-weight: 600; }
+  p { margin: 0; line-height: 1.5; color: #b7c4ce; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Site unavailable</h1>
+  <p>The site is not responding. Try again in a moment.</p>
+</main>
+</body>
+</html>
+`
+
+// siteErrorRoutes builds server-level error routes for one site.
+// 404 is emitted only when a static file route is actually served.
+// 502/503/504 are emitted only when the site has a reverse proxy.
+// The file matcher is evaluated per request, so adding the HTML needs no reload.
+func siteErrorRoutes(hosts []string, root string, static, proxy bool) []map[string]any {
+	if !static && !proxy {
+		return nil
+	}
+	h := append([]string(nil), hosts...)
+	var out []map[string]any
+	if static {
+		out = append(out, errorFileRoute(h, "{http.error.status_code} == 404", "/404.html", root))
+	}
+	if proxy {
+		out = append(out, errorFileRoute(h, "{http.error.status_code} in [502, 503, 504]", "/50x.html", root))
+		for _, status := range []int{502, 503, 504} {
+			out = append(out, proxyErrorFallback(h, status))
+		}
+	}
+	return out
+}
+
+func errorFileRoute(hosts []string, expression, uri, root string) map[string]any {
+	return map[string]any{
+		"match": []map[string]any{{
+			"host":       hosts,
+			"expression": expression,
+			"file": map[string]any{
+				"root":      root,
+				"try_files": []string{uri},
+			},
+		}},
+		"handle": []map[string]any{
+			{"handler": "rewrite", "uri": uri},
+			{"handler": "file_server", "root": root},
+		},
+	}
+}
+
+func proxyErrorFallback(hosts []string, status int) map[string]any {
+	return map[string]any{
+		"match": []map[string]any{{
+			"host":       hosts,
+			"expression": fmt.Sprintf("{http.error.status_code} == %d", status),
+		}},
+		"handle": []map[string]any{{
+			"handler":     "static_response",
+			"status_code": status,
+			"headers": map[string][]string{
+				"Content-Type": {"text/html; charset=utf-8"},
+			},
+			"body": proxyErrorHTML,
+		}},
+	}
 }
 
 func reverseProxyHandler(dial string, websocket bool) map[string]any {

@@ -60,6 +60,9 @@ func (o *Ops) CreateSiteUser(domain string) error {
 	if err := sites.EnsurePublicDir(domain); err != nil {
 		return fmt.Errorf("public dir: %w", err)
 	}
+	if err := os.MkdirAll(sites.Errors(domain), 0o755); err != nil {
+		return fmt.Errorf("errors dir: %w", err)
+	}
 	// Seed a starter landing page when public/ is empty (panel may not write /srv/sites).
 	index := filepath.Join(sites.Public(domain), "index.html")
 	if _, err := os.Stat(index); os.IsNotExist(err) {
@@ -81,6 +84,7 @@ func (o *Ops) CreateSiteUser(domain string) error {
 		return err
 	}
 	_ = os.Chmod(sites.Public(domain), 0o755)
+	_ = os.Chmod(sites.Errors(domain), 0o755)
 	// Re-apply logs dir group (caddy) after recursive chown.
 	if err := logging.EnsureSiteLogsDir(domain); err != nil {
 		return fmt.Errorf("logs dir: %w", err)

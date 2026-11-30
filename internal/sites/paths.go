@@ -45,6 +45,12 @@ func Public(domain string) string {
 	return filepath.Join(Root(domain), "public")
 }
 
+// Errors returns /srv/sites/<domain>/errors, optional HTML pages Caddy serves
+// for its own 404 and proxy failures. It is not a public URL.
+func Errors(domain string) string {
+	return filepath.Join(Root(domain), "errors")
+}
+
 // APIsRoot returns /srv/sites/<domain>/apis (parent of per-backend API dirs).
 func APIsRoot(domain string) string {
 	return filepath.Join(Root(domain), "apis")

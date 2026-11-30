@@ -18,11 +18,11 @@
 
 	const site = getSite();
 
-	type FsTree = 'public' | 'crons' | 'processes' | 'logs';
+	type FsTree = 'public' | 'crons' | 'processes' | 'logs' | 'errors';
 	type Entry = { name: string; type: 'file' | 'dir'; size: number; mtime: number; mode?: string };
 	type Clip = { mode: 'copy' | 'cut'; paths: string[] };
 
-	const TREES: FsTree[] = ['public', 'crons', 'processes', 'logs'];
+	const TREES: FsTree[] = ['public', 'crons', 'processes', 'logs', 'errors'];
 
 	function parseTree(raw: string | null): FsTree {
 		if (raw && (TREES as string[]).includes(raw)) return raw as FsTree;
@@ -98,6 +98,18 @@
 			isArchive(selectedEntries[0].name)
 	);
 	const browseLabel = $derived(`${tree}/${cwd}`);
+	const browseDescription = $derived(
+		tree === 'errors'
+			? 'Optional HTML error pages. Create 404.html for missing files, or 50x.html when the app is down. Inline the CSS in the file.'
+			: `Browsing ${browseLabel}`
+	);
+	const emptyDescription = $derived(
+		tree === 'errors'
+			? 'Create 404.html for missing files, or 50x.html when the app is down. Inline the CSS in the file.'
+			: canWrite
+				? 'Upload files (archives can extract into this folder). Trees: public, crons, processes, logs, errors. Right-click for more actions.'
+				: 'This logs tree is read-only for writes (delete still available). Trees: public, crons, processes, logs, errors.'
+	);
 
 	let crumbs = $derived.by(() => {
 		const parts = cwd.split('/').filter(Boolean);
@@ -627,7 +639,8 @@
 		<p>
 			App releases go through
 			<a href={site.href('/deploy')}>Deploy</a>. This browser manages site trees
-			(<code>public/</code>, <code>crons/</code>, <code>processes/</code>, <code>logs/</code>) —
+			(<code>public/</code>, <code>crons/</code>, <code>processes/</code>, <code>logs/</code>,
+			<code>errors/</code>) —
 			not <code>data/</code> or binaries outside those trees.
 		</p>
 		<button type="button" class="note-dismiss" aria-label="Dismiss" onclick={dismissAppNote}>
@@ -636,7 +649,7 @@
 	</div>
 {/if}
 
-<Card title="Files" description={`Browsing ${browseLabel}`}>
+<Card title="Files" description={browseDescription}>
 	{#snippet actions()}
 		<div class="toolbar">
 			<button type="button" class="wbr-btn wbr-btn-ghost sm" disabled={loading || busy} onclick={() => load()} aria-label="Refresh">
@@ -716,9 +729,7 @@
 			<EmptyState
 				icon="file"
 				title="Empty folder"
-				description={canWrite
-					? 'Upload files (archives can extract into this folder). Trees: public, crons, processes, logs. Right-click for more actions.'
-					: 'This logs tree is read-only for writes (delete still available). Trees: public, crons, processes, logs.'}
+				description={emptyDescription}
 			>
 				{#if canWrite}
 					<button type="button" class="wbr-btn" onclick={openUpload}>

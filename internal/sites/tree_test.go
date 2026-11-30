@@ -71,11 +71,25 @@ func TestResolveTreePathConfinement(t *testing.T) {
 	if full == filepath.Clean(siteRoot) {
 		t.Fatal("public tree must not be site root")
 	}
+
+	errRoot, err := sites.ResolveTreeRel(domain, sites.TreeErrors, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if errRoot == filepath.Clean(sites.Public(domain)) {
+		t.Fatal("errors tree must not be public")
+	}
+	if !strings.HasPrefix(errRoot, filepath.Clean(siteRoot)+string(filepath.Separator)) {
+		t.Fatalf("errors tree not under site root: %s", errRoot)
+	}
+	if filepath.Base(errRoot) != "errors" {
+		t.Fatalf("errors tree base: %s", errRoot)
+	}
 }
 
 func TestTreeAllowsWrite(t *testing.T) {
-	if !sites.TreeAllowsWrite(sites.TreePublic) || !sites.TreeAllowsWrite(sites.TreeCrons) {
-		t.Fatal("public/crons should allow write")
+	if !sites.TreeAllowsWrite(sites.TreePublic) || !sites.TreeAllowsWrite(sites.TreeCrons) || !sites.TreeAllowsWrite(sites.TreeErrors) {
+		t.Fatal("public/crons/errors should allow write")
 	}
 	if sites.TreeAllowsWrite(sites.TreeLogs) {
 		t.Fatal("logs should not allow write")
