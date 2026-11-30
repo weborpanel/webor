@@ -175,7 +175,10 @@
 				return;
 			}
 			loadError = '';
-			backends = (br.data.routes ?? []).filter((b) => b.enabled !== false && b.name);
+			// Process paths only — static catch-all "web" is Files, not Serving paths.
+			backends = (br.data.routes ?? []).filter(
+				(b) => b.enabled !== false && b.name && (b.handler ?? 'app') !== 'static'
+			);
 			if (backends.length === 0) {
 				selectedId = '';
 				syncForm(null);
@@ -380,7 +383,7 @@
 {:else}
 	<Card
 		title="Serving paths"
-		description={`Map URL paths to Linux binaries or Node processes. Each path is its own process. Webor injects PORT and proxies traffic. At most ${MAX_BACKENDS} per site.`}
+		description={`Map URL paths to Linux binaries or Node processes. Each path is its own process. Webor injects PORT and proxies traffic. At most ${MAX_BACKENDS} per site. Static files at / are Files, not a serving path.`}
 	>
 		{#snippet actions()}
 			<button

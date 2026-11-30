@@ -80,9 +80,10 @@ func (s *Server) handleListBackends(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	list := make([]map[string]any, 0, len(site.Routes))
-	for i := range site.Routes {
-		b := site.Routes[i]
+	apps := site.AppRoutes()
+	list := make([]map[string]any, 0, len(apps))
+	for i := range apps {
+		b := apps[i]
 		active := s.httpBackendActive(name, b.Name)
 		list = append(list, backendView(name, &b, active))
 	}
@@ -341,9 +342,15 @@ func (s *Server) handleDeleteBackendByID(w http.ResponseWriter, r *http.Request)
 		s.writeErr(w, 404, "site not found")
 		return
 	}
-	_, bIdx, ok := site.FindRoute(id)
+	b, bIdx, ok := site.FindRoute(id)
 	if !ok {
 		s.writeJSON(w, 200, map[string]any{"ok": true, "route": backendView(name, nil, false)})
+		return
+	}
+	config.NormalizeRoute(&b)
+	if b.Handler != config.RouteHandlerApp {
+		// Static catch-all is reinjected on Save; "deleting" it looked like success with no change.
+		s.writeErr(w, 400, "static site root is not a serving path; add an app at / to replace it, or remove only process paths")
 		return
 	}
 	_ = s.removeHTTPBackend(name, id)
