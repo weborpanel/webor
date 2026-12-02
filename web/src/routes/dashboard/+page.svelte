@@ -124,7 +124,9 @@
 				key: 'approvals',
 				tone: 'warn',
 				title: `${data.pending_approvals} approval${data.pending_approvals === 1 ? '' : 's'} waiting`,
-				detail: 'Run sudo wbr approve <id> on the server to continue the action.'
+				detail: 'Copy the command and confirm it on the server.',
+				href: '/approvals',
+				action: 'Review'
 			});
 		}
 		const noHttps = sites.filter((s) => !s.https);

@@ -25,6 +25,7 @@
 		const path = page.url.pathname.replace(/\/+$/, '');
 		if (path === '/dashboard') return [{ label: 'Dashboard' }];
 		if (path === '/activity') return [{ label: 'Activity' }];
+		if (path === '/approvals') return [{ label: 'Approvals' }];
 		if (path === '/account') return [{ label: 'Account' }];
 		if (path === '/sites') return [{ label: 'Sites' }];
 		if (path === '/backups') return [{ label: 'Backups' }];

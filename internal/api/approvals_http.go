@@ -5,14 +5,71 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/weborpanel/webor/internal/auth"
 	"github.com/weborpanel/webor/internal/ipc"
+	"github.com/weborpanel/webor/internal/manifest"
 )
 
 // MountApprovals registers panel routes that request step-up approvals via the helper.
 func (s *Server) MountApprovals(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /api/approvals", s.handleRequestApproval)
 	mux.HandleFunc("GET /api/approvals/{id}", s.handleGetApproval)
+}
+
+func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	if s.Account == nil || s.Account.DB == nil {
+		s.writeErr(w, 503, "approvals not configured")
+		return
+	}
+	list, err := (&auth.Store{DB: s.Account.DB}).ListPending()
+	if err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, a := range list {
+		if a.ApprovedBy != "" {
+			continue
+		}
+		out = append(out, approvalListItem(a))
+	}
+	s.writeJSON(w, 200, map[string]any{"ok": true, "approvals": out})
+}
+
+func approvalListItem(a auth.Approval) map[string]any {
+	var args map[string]any
+	_ = json.Unmarshal([]byte(a.ArgsJSON), &args)
+	site, _ := args["site"].(string)
+	if site == "" {
+		site, _ = args["domain"].(string)
+	}
+	var lines []string
+	if raw, ok := args["lines"].([]any); ok {
+		for _, line := range raw {
+			if s, ok := line.(string); ok && s != "" {
+				lines = append(lines, s)
+			}
+		}
+	}
+	hash, _ := args["plan_hash"].(string)
+	item := map[string]any{
+		"id":         a.ID,
+		"operation":  a.Operation,
+		"site":       site,
+		"lines":      lines,
+		"expires_at": a.ExpiresAt.UTC().Format(time.RFC3339),
+		"command":    "sudo wbr approve " + a.ID,
+	}
+	if hash != "" {
+		item["plan_hash"] = manifest.ShortHash(hash)
+	}
+	return item
 }
 
 func (s *Server) handleRequestApproval(w http.ResponseWriter, r *http.Request) {
