@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/providers/systemd"
@@ -56,9 +55,8 @@ func (o *Ops) SiteResourcesWith(domain string, site *config.Site, includeDisk bo
 		if err == nil {
 			res.DiskUsedBytes = used
 		}
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(root, &st); err == nil {
-			res.DiskAvailBytes = int64(st.Bavail) * int64(st.Bsize)
+		if avail, err := diskAvail(root); err == nil {
+			res.DiskAvailBytes = avail
 		}
 	}
 
