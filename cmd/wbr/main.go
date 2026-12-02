@@ -31,7 +31,8 @@ func main() {
 	case "approve":
 		os.Exit(runApprove(os.Args[2:]))
 	case "login", "logout", "apply", "validate", "secrets":
-		os.Exit(runClient(os.Args[1:]))
+		fmt.Fprintf(os.Stderr, "wbr %s is a laptop command. Install weborc and run: weborc %s\n", os.Args[1], strings.Join(os.Args[1:], " "))
+		os.Exit(2)
 	case "request-approval":
 		os.Exit(runRequestApproval(os.Args[2:]))
 	case "doctor":
@@ -518,11 +519,6 @@ Usage:
   wbr approve list                 (root)
   wbr approve <approval-id>        (root; prints the plan and asks)
   wbr approve deny <approval-id>   (root)
-  wbr login <panel-url>            (laptop; device code, password and TOTP)
-  wbr logout
-  wbr validate [webor.yaml]
-  wbr apply [--dry-run] [--prune] [--resume id] [--json]
-  wbr secrets set KEY              (write-only; prompts for the value)
   wbr recover totp                 (root; clear 2FA after lockout; SSH to VPS)
   wbr panel listen -host 127.0.0.1|0.0.0.0
                                    (root; lock or restore panel public bind)

@@ -96,7 +96,7 @@ func (s *Server) handleApplyManifest(w http.ResponseWriter, r *http.Request) {
 		}
 		if plan.Privileged {
 			s.writeJSON(w, 409, map[string]any{
-				"ok": false, "code": 13, "error": "approval required; run wbr apply on a laptop", "hash": plan.Hash, "lines": plan.PrivilegedLines(),
+				"ok": false, "code": 13, "error": "approval required; run weborc apply on a laptop", "hash": plan.Hash, "lines": plan.PrivilegedLines(),
 			})
 			return
 		}

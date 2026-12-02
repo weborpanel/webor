@@ -89,14 +89,25 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Build laptop wbr clients
+      - name: Build laptop weborc clients
         run: |
           set -euo pipefail
           chmod +x ./scripts/pack-wbr-client.sh
           VER="${{ steps.meta.outputs.version }}"
           VER="${VER#v}"
-          WEBOR_CHANNEL="${{ steps.meta.outputs.channel }}" WEBOR_VERSION="$VER" \
+          CH="${{ steps.meta.outputs.channel }}"
+          WEBOR_CHANNEL="$CH" WEBOR_VERSION="$VER" \
             ./scripts/pack-wbr-client.sh
+          dir="dist/upload/downloads/${CH}"
+          for name in \
+            weborc-linux-amd64.tar.gz \
+            weborc-linux-arm64.tar.gz \
+            weborc-darwin-amd64.tar.gz \
+            weborc-darwin-arm64.tar.gz \
+            weborc-windows-amd64.zip
+          do
+            test -f "${dir}/${name}"
+          done
 
       - name: Publish to GitHub Releases
         env:
@@ -118,6 +129,17 @@ jobs:
           echo "curl -fsSL https://webor.dev/install | sudo bash -s -- --channel ${ch}" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Server (\`webor\`, \`webor-helper\`, \`wbr\`):" >> "$GITHUB_STEP_SUMMARY"
           echo "- amd64: \`${WEBOR_BASE_URL}/${ch}/webor-linux-amd64.tar.gz\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- arm64: \`${WEBOR_BASE_URL}/${ch}/webor-linux-arm64.tar.gz\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- VERSION: \`${WEBOR_BASE_URL}/${ch}/VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Laptop client (\`weborc\`):" >> "$GITHUB_STEP_SUMMARY"
+          echo '```bash' >> "$GITHUB_STEP_SUMMARY"
+          echo "curl -fsSL https://webor.dev/install-wbr | bash" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "- linux amd64: \`${WEBOR_BASE_URL}/${ch}/weborc-linux-amd64.tar.gz\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- linux arm64: \`${WEBOR_BASE_URL}/${ch}/weborc-linux-arm64.tar.gz\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- macOS amd64: \`${WEBOR_BASE_URL}/${ch}/weborc-darwin-amd64.tar.gz\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- macOS arm64: \`${WEBOR_BASE_URL}/${ch}/weborc-darwin-arm64.tar.gz\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Windows amd64: \`${WEBOR_BASE_URL}/${ch}/weborc-windows-amd64.zip\`" >> "$GITHUB_STEP_SUMMARY"

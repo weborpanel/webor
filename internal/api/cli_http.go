@@ -104,7 +104,7 @@ func (s *Server) handleCLILoginPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Webor CLI login</title>
 <h1>Approve the Webor CLI</h1>
-<p>Sign in with the panel password. If two-factor is on, enter that code too. The panel URL must be the one you passed to <code>wbr login</code>.</p>
+<p>Sign in with the panel password. If two-factor is on, enter that code too. The panel URL must be the one you passed to <code>weborc login</code>.</p>
 <form id="f">
 <label>Email <input name="email" type="email" required></label>
 <label>Password <input name="password" type="password" required></label>

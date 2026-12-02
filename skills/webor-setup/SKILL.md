@@ -24,22 +24,22 @@ Record which file justified each manifest entry. If two signals disagree, ask. D
 
 Write `webor.yaml` using the schema in `docs/llms.txt`. Then ask one question: local deploy or GitHub Actions.
 
-For GitHub, also commit a workflow that pins `weborpanel/node-action@v1` and `weborpanel/deploy-action@v1`. Fill site, target, and path from the manifest. Do not invent the workflow. Both choices still need a laptop `wbr apply` before the first deploy. The workflow only uploads code.
+For GitHub, also commit a workflow that pins `weborpanel/node-action@v1` and `weborpanel/deploy-action@v1`. Fill site, target, and path from the manifest. Do not invent the workflow. Both choices still need a laptop `weborc apply` before the first deploy. The workflow only uploads code.
 
 ## Commands the user runs
 
 Tell the user to run these in their own terminal. Do not ask them to paste secret values into the chat.
 
 ```bash
-wbr login https://panel.example.com
-wbr validate
-wbr secrets set SESSION_SECRET
-wbr apply --dry-run
-wbr apply
+weborc login https://panel.example.com
+weborc validate
+weborc secrets set SESSION_SECRET
+weborc apply --dry-run
+weborc apply
 ```
 
-`wbr apply --dry-run` writes nothing. The real command prints `sudo wbr approve <id>` when Valkey, cron, or a generated secret is new. Tell the user to run that on the server. Do not run it. Do not request root.
+`weborc apply --dry-run` writes nothing. The real command prints `sudo wbr approve <id>` when Valkey, cron, or a generated secret is new. Tell the user to run that on the server. Do not run it. Do not request root.
 
-If they stop the wait, they resume with `wbr apply --resume <id>`.
+If they stop the wait, they resume with `weborc apply --resume <id>`.
 
 Exit codes: 2 invalid manifest, 3 not logged in, 4 no container runtime, 10 expired, 11 denied, 12 plan changed, 13 pending. A GitHub job that still needs approval exits 13 immediately.

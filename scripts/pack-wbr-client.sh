@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build the laptop wbr client for macOS, Windows, and Linux.
+# Cross-build the laptop weborc client for macOS, Windows, and Linux.
 # Writes archives into dist/upload/downloads/${WEBOR_CHANNEL} when that
 # directory exists, otherwise into dist/wbr-client.
 set -euo pipefail
@@ -19,7 +19,7 @@ else
 fi
 
 build_one() {
-  local goos="$1" goarch="$2" name="wbr"
+  local goos="$1" goarch="$2" name="weborc"
   local ext=""
   if [[ "$goos" == "windows" ]]; then
     ext=".exe"
@@ -27,8 +27,8 @@ build_one() {
   local stage
   stage="$(mktemp -d)"
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-    go build -trimpath -ldflags="$LDFLAGS" -o "${stage}/${name}${ext}" ./cmd/wbr
-  local archive="wbr-${goos}-${goarch}"
+    go build -trimpath -ldflags="$LDFLAGS" -o "${stage}/${name}${ext}" ./cmd/weborc
+  local archive="weborc-${goos}-${goarch}"
   if [[ "$goos" == "windows" ]]; then
     (cd "$stage" && zip -q "${ROOT}/${OUT}/${archive}.zip" "${name}${ext}")
   else
@@ -47,8 +47,8 @@ build_one windows amd64
 (
   cd "$OUT"
   if [[ -f SHA256SUMS ]]; then
-    grep -v 'wbr-' SHA256SUMS > SHA256SUMS.tmp || true
+    grep -v 'weborc-' SHA256SUMS > SHA256SUMS.tmp || true
     mv SHA256SUMS.tmp SHA256SUMS
   fi
-  sha256sum wbr-* | tee -a SHA256SUMS
+  sha256sum weborc-* | tee -a SHA256SUMS
 )

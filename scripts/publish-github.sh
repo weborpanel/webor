@@ -30,6 +30,15 @@ esac
 [[ -f "${SRC}/SHA256SUMS" ]] || { echo "missing ${SRC}/SHA256SUMS" >&2; exit 1; }
 [[ -f "${SRC}/webor-linux-amd64.tar.gz" ]] || { echo "missing amd64 tarball" >&2; exit 1; }
 [[ -f "${SRC}/webor-linux-arm64.tar.gz" ]] || { echo "missing arm64 tarball" >&2; exit 1; }
+for name in \
+  weborc-linux-amd64.tar.gz \
+  weborc-linux-arm64.tar.gz \
+  weborc-darwin-amd64.tar.gz \
+  weborc-darwin-arm64.tar.gz \
+  weborc-windows-amd64.zip
+do
+  [[ -f "${SRC}/${name}" ]] || { echo "missing ${name}" >&2; exit 1; }
+done
 command -v gh >/dev/null 2>&1 || { echo "gh CLI required" >&2; exit 1; }
 
 notes() {
@@ -43,9 +52,20 @@ wbr update check
 sudo wbr update apply -channel ${CHANNEL}
 \`\`\`
 
+Laptop client (\`weborc\`, Linux and macOS):
+
+\`\`\`bash
+curl -fsSL https://webor.dev/install-wbr | bash
+weborc login https://panel.example.com
+\`\`\`
+
+Windows: download \`weborc-windows-amd64.zip\` from this release.
+
 Channel assets (rolling):
 - https://github.com/${REPO}/releases/download/${CHANNEL}/VERSION
 - https://github.com/${REPO}/releases/download/${CHANNEL}/webor-linux-amd64.tar.gz
+- https://github.com/${REPO}/releases/download/${CHANNEL}/weborc-linux-amd64.tar.gz
+- https://github.com/${REPO}/releases/download/${CHANNEL}/weborc-windows-amd64.zip
 EOF
 }
 
@@ -63,7 +83,7 @@ if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     --notes "$(notes)" \
     "${PRE[@]}"
 fi
-CLIENT=(${SRC}/wbr-*)
+CLIENT=(${SRC}/weborc-*)
 gh release upload "$TAG" \
   --repo "$REPO" \
   --clobber \
@@ -92,7 +112,7 @@ UPLOAD=(
   "${SRC}/SHA256SUMS"
   "${SRC}/webor-linux-amd64.tar.gz"
   "${SRC}/webor-linux-arm64.tar.gz"
-  "${SRC}"/wbr-*
+  "${SRC}"/weborc-*
 )
 [[ -f "$INSTALL_SRC" ]] && UPLOAD+=("$INSTALL_SRC")
 

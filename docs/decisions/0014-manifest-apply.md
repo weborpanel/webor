@@ -4,14 +4,14 @@
 
 ## Context
 
-A laptop `wbr apply` creates serving paths and SQLite, and asks root before it attaches Valkey, adds cron, or generates a secret. GitHub Actions deploy code only. A deploy token cannot create a site.
+A laptop `weborc apply` creates serving paths and SQLite, and asks root before it attaches Valkey, adds cron, or generates a secret. GitHub Actions deploy code only. A deploy token cannot create a site. The server admin CLI remains `wbr`.
 
 ## Decision
 
-1. One plan function serves `wbr apply --dry-run` and the real apply. The plan hash is sha256 of canonical JSON for the manifest plus route names and paths, database ids, cache engine, and cron names. No timestamps.
+1. One plan function serves `weborc apply --dry-run` and the real apply. The plan hash is sha256 of canonical JSON for the manifest plus route names and paths, database ids, cache engine, and cron names. No timestamps.
 2. The privileged half is one `ApplyManifest` approval. It expires in 15 minutes. Other approvals keep the 5-minute default. The same hash reuses the open request.
 3. `sudo wbr approve` prints the plain plan and asks on a terminal. There is no `--yes`. The agent never runs it.
-4. Creating SQLite is direct. It is a file in the site directory, with no package and no password. Removing it, or removing Valkey or cron, requires `wbr apply --prune` and an approval, and does not delete the data.
+4. Creating SQLite is direct. It is a file in the site directory, with no package and no password. Removing it, or removing Valkey or cron, requires `weborc apply --prune` and an approval, and does not delete the data.
 5. Postgres and MariaDB stay supported in the panel and are out of scope for `webor.yaml`.
 6. CI that still needs a privileged resource exits 13 immediately.
 

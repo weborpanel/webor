@@ -1,6 +1,6 @@
 # Webor releases (GitHub Releases)
 
-Tag builds publish linux **amd64** and **arm64** tarballs to GitHub Releases. Rolling **channel** releases (`beta`, `stable`) hold the mutable `VERSION` + tarballs that `wbr update` and the bootstrap installer poll.
+Tag builds publish two sets of binaries to GitHub Releases. The server tarball (`webor`, `webor-helper`, and `wbr`) is linux **amd64** and **arm64**. The laptop client `weborc` is linux, macOS, and Windows. Rolling **channel** releases (`beta`, `stable`) hold the mutable `VERSION` plus those archives. `wbr update` and the bootstrap installer use the server tarball.
 
 ## Public URLs
 
@@ -13,6 +13,8 @@ Tag builds publish linux **amd64** and **arm64** tarballs to GitHub Releases. Ro
 | Stable amd64 | `https://github.com/weborpanel/webor/releases/download/stable/webor-linux-amd64.tar.gz` |
 | Checksums | `…/releases/download/<channel>/SHA256SUMS` |
 | Version | `…/releases/download/<channel>/VERSION` |
+| Laptop client, linux amd64 | `https://github.com/weborpanel/webor/releases/download/beta/weborc-linux-amd64.tar.gz` |
+| Laptop client, Windows | `https://github.com/weborpanel/webor/releases/download/beta/weborc-windows-amd64.zip` |
 
 Keep `landing/public/install` and `install/public/install` in sync (default channel + base URL).
 
@@ -50,7 +52,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Workflow [`.github/workflows/release.yml`](../../.github/workflows/release.yml) builds UI + both arches, packs, and runs `scripts/publish-github.sh`. Tag names containing `beta` publish to channel **beta** (prerelease); other `v*` tags → **stable**.
+Workflow [`.github/workflows/release.yml`](../../.github/workflows/release.yml) builds the panel UI, the linux server binaries, and `weborc` for linux, macOS, and Windows, then runs `scripts/publish-github.sh`. Tag names containing `beta` publish to channel **beta** (prerelease); other `v*` tags → **stable**. The publish step refuses to upload if a `weborc` archive is missing.
 
 `GITHUB_TOKEN` with `contents: write` is enough (public repo). No PAT needed for downloads. AWS secrets are not used.
 

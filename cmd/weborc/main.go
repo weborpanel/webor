@@ -36,6 +36,28 @@ type clientCreds struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(exitInvalid)
+	}
+	os.Exit(runClient(os.Args[1:]))
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `weborc — Webor laptop client
+
+Usage:
+  weborc login <panel-url>
+  weborc logout
+  weborc validate [webor.yaml]
+  weborc secrets set KEY
+  weborc apply [--dry-run] [--prune] [--resume id] [--json] [--file webor.yaml]
+
+The panel URL is the one you pass to login. Root approval stays on the server: sudo wbr approve <id>
+`)
+}
+
 func runClient(args []string) int {
 	switch args[0] {
 	case "login":
@@ -49,6 +71,7 @@ func runClient(args []string) int {
 	case "apply":
 		return runApply(args[1:])
 	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n", args[0])
 		usage()
 		return exitInvalid
 	}
@@ -56,7 +79,7 @@ func runClient(args []string) int {
 
 func runLogin(args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: wbr login <panel-url>")
+		fmt.Fprintln(os.Stderr, "usage: weborc login <panel-url>")
 		return exitInvalid
 	}
 	panel, err := normalizePanel(args[0])
@@ -149,7 +172,7 @@ func runValidate(args []string) int {
 
 func runSecrets(args []string) int {
 	if len(args) != 2 || args[0] != "set" {
-		fmt.Fprintln(os.Stderr, "usage: wbr secrets set KEY")
+		fmt.Fprintln(os.Stderr, "usage: weborc secrets set KEY")
 		return exitInvalid
 	}
 	creds, err := loadCreds()
@@ -201,7 +224,7 @@ func runApply(args []string) int {
 		case "--resume":
 			i++
 			if i >= len(args) {
-				fmt.Fprintln(os.Stderr, "usage: wbr apply --resume <id>")
+				fmt.Fprintln(os.Stderr, "usage: weborc apply --resume <id>")
 				return exitInvalid
 			}
 			resume = args[i]
@@ -282,7 +305,7 @@ func runApply(args []string) int {
 			}
 		}
 		if code == exitPending {
-			fmt.Fprintf(os.Stderr, "approval still pending; resume with wbr apply --resume %s\n", id)
+			fmt.Fprintf(os.Stderr, "approval still pending; resume with weborc apply --resume %s\n", id)
 			return exitExpired
 		}
 		if code != 0 {
@@ -489,42 +512,4 @@ func loadCreds() (clientCreds, error) {
 		return c, fmt.Errorf("not logged in")
 	}
 	return c, nil
-}
-
-func printApprovalPlan(preview map[string]any) {
-	args, _ := preview["args_json"].(string)
-	var doc struct {
-		Lines    []string `json:"lines"`
-		PlanHash string   `json:"plan_hash"`
-	}
-	if json.Unmarshal([]byte(args), &doc) == nil && len(doc.Lines) > 0 {
-		for _, line := range doc.Lines {
-			fmt.Println("-", line)
-		}
-		if doc.PlanHash != "" {
-			short := doc.PlanHash
-			if len(short) > 12 {
-				short = short[:12]
-			}
-			fmt.Println("plan", short)
-		}
-		return
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(preview)
-}
-
-func confirmTTY() bool {
-	info, err := os.Stdin.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	fmt.Fprint(os.Stderr, "Approve? [y/N] ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err != io.EOF {
-		return false
-	}
-	line = strings.TrimSpace(strings.ToLower(line))
-	return line == "y" || line == "yes"
 }
