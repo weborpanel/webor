@@ -89,6 +89,15 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Build laptop wbr clients
+        run: |
+          set -euo pipefail
+          chmod +x ./scripts/pack-wbr-client.sh
+          VER="${{ steps.meta.outputs.version }}"
+          VER="${VER#v}"
+          WEBOR_CHANNEL="${{ steps.meta.outputs.channel }}" WEBOR_VERSION="$VER" \
+            ./scripts/pack-wbr-client.sh
+
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

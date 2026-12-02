@@ -1,0 +1,530 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/weborpanel/webor/internal/manifest"
+	"github.com/weborpanel/webor/internal/nodebuild"
+)
+
+const (
+	exitInvalid = 2
+	exitLogin   = 3
+	exitRuntime = 4
+	exitExpired = 10
+	exitDenied  = 11
+	exitChanged = 12
+	exitPending = 13
+)
+
+type clientCreds struct {
+	PanelURL     string    `json:"panel_url"`
+	AccessToken  string    `json:"access_token"`
+	RefreshToken string    `json:"refresh_token"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+func runClient(args []string) int {
+	switch args[0] {
+	case "login":
+		return runLogin(args[1:])
+	case "logout":
+		return runLogout()
+	case "validate":
+		return runValidate(args[1:])
+	case "secrets":
+		return runSecrets(args[1:])
+	case "apply":
+		return runApply(args[1:])
+	default:
+		usage()
+		return exitInvalid
+	}
+}
+
+func runLogin(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: wbr login <panel-url>")
+		return exitInvalid
+	}
+	panel, err := normalizePanel(args[0])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitInvalid
+	}
+	var started struct {
+		DeviceCode string `json:"device_code"`
+		UserCode   string `json:"user_code"`
+		Interval   int    `json:"interval"`
+	}
+	if code, err := panelJSON(panel, "", "POST", "/api/cli/device", strings.NewReader("{}"), &started); err != nil || code >= 300 {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	link := panel + "/cli/login?code=" + url.QueryEscape(started.UserCode)
+	fmt.Println("Open this URL and sign in, including the authenticator code if you use one:")
+	fmt.Println(link)
+	fmt.Println("Code:", started.UserCode)
+	_ = exec.Command("xdg-open", link).Start()
+	if started.Interval <= 0 {
+		started.Interval = 2
+	}
+	deadline := time.Now().Add(15 * time.Minute)
+	for time.Now().Before(deadline) {
+		var tok struct {
+			OK           bool   `json:"ok"`
+			Pending      bool   `json:"pending"`
+			AccessToken  string `json:"access_token"`
+			RefreshToken string `json:"refresh_token"`
+			ExpiresAt    string `json:"expires_at"`
+			Error        string `json:"error"`
+		}
+		body := fmt.Sprintf(`{"device_code":%q}`, started.DeviceCode)
+		status, err := panelJSON(panel, "", "POST", "/api/cli/device/token", strings.NewReader(body), &tok)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if status == 200 && tok.OK {
+			exp, _ := time.Parse(time.RFC3339, tok.ExpiresAt)
+			if err := saveCreds(clientCreds{PanelURL: panel, AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, ExpiresAt: exp}); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			fmt.Println("logged in to", panel)
+			return 0
+		}
+		time.Sleep(time.Duration(started.Interval) * time.Second)
+	}
+	fmt.Fprintln(os.Stderr, "login expired")
+	return exitExpired
+}
+
+func runLogout() int {
+	creds, err := loadCreds()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "not logged in")
+		return exitLogin
+	}
+	req, _ := http.NewRequest("POST", creds.PanelURL+"/api/cli/logout", nil)
+	req.Header.Set("Authorization", "Bearer "+creds.AccessToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err == nil {
+		resp.Body.Close()
+	}
+	_ = os.Remove(credsPath())
+	fmt.Println("logged out")
+	return 0
+}
+
+func runValidate(args []string) int {
+	path := "webor.yaml"
+	if len(args) == 1 {
+		path = args[0]
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitInvalid
+	}
+	if _, err := manifest.Parse(data); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitInvalid
+	}
+	fmt.Println("webor.yaml ok")
+	return 0
+}
+
+func runSecrets(args []string) int {
+	if len(args) != 2 || args[0] != "set" {
+		fmt.Fprintln(os.Stderr, "usage: wbr secrets set KEY")
+		return exitInvalid
+	}
+	creds, err := loadCreds()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "not logged in")
+		return exitLogin
+	}
+	fmt.Fprintf(os.Stderr, "Value for %s: ", args[1])
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && err != io.EOF {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	value := strings.TrimRight(line, "\r\n")
+	if value == "" {
+		fmt.Fprintln(os.Stderr, "value is required")
+		return exitInvalid
+	}
+	file, err := readManifest("webor.yaml")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitInvalid
+	}
+	body, _ := json.Marshal(map[string]string{"key": args[1], "value": value})
+	var out map[string]any
+	status, err := panelJSON(creds.PanelURL, creds.AccessToken, "POST", "/api/sites/"+file.Site+"/secrets", bytes.NewReader(body), &out)
+	if err != nil || status >= 300 {
+		fmt.Fprintf(os.Stderr, "secrets set failed: %v %v\n", err, out["error"])
+		return exitFrom(out, status)
+	}
+	fmt.Println("secret stored")
+	return 0
+}
+
+func runApply(args []string) int {
+	dry := false
+	prune := false
+	asJSON := false
+	resume := ""
+	filePath := "webor.yaml"
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--dry-run":
+			dry = true
+		case "--prune":
+			prune = true
+		case "--json":
+			asJSON = true
+		case "--resume":
+			i++
+			if i >= len(args) {
+				fmt.Fprintln(os.Stderr, "usage: wbr apply --resume <id>")
+				return exitInvalid
+			}
+			resume = args[i]
+		case "--file":
+			i++
+			if i >= len(args) {
+				return exitInvalid
+			}
+			filePath = args[i]
+		default:
+			fmt.Fprintln(os.Stderr, "unknown flag", args[i])
+			return exitInvalid
+		}
+	}
+	creds, err := loadCreds()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "not logged in")
+		return exitLogin
+	}
+	file, raw, err := readManifestBytes(filePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitInvalid
+	}
+	payload := map[string]any{"manifest": string(raw), "dry_run": dry, "prune": prune}
+	if resume != "" {
+		payload["approval_id"] = resume
+	}
+	body, _ := json.Marshal(payload)
+	out := map[string]any{}
+	status, err := panelJSON(creds.PanelURL, creds.AccessToken, "POST", "/api/sites/"+file.Site+"/apply", bytes.NewReader(body), &out)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(out)
+	}
+	code := exitFrom(out, status)
+	if dry || code != 0 && code != exitPending {
+		if !asJSON && out["error"] != nil {
+			fmt.Fprintln(os.Stderr, out["error"])
+		}
+		return code
+	}
+	if code == exitPending {
+		id, _ := out["approval_id"].(string)
+		if !asJSON {
+			fmt.Println("Root approval needed. Log in on the server and run:")
+			if hint, ok := out["hint"].(string); ok {
+				fmt.Println(hint)
+			}
+			if lines, ok := out["lines"].([]any); ok {
+				for _, line := range lines {
+					fmt.Println("-", line)
+				}
+			}
+			if h, ok := out["short_hash"].(string); ok {
+				fmt.Println("plan", h)
+			}
+		}
+		deadline := time.Now().Add(15 * time.Minute)
+		for time.Now().Before(deadline) {
+			time.Sleep(2 * time.Second)
+			payload["approval_id"] = id
+			body, _ = json.Marshal(payload)
+			out = map[string]any{}
+			status, err = panelJSON(creds.PanelURL, creds.AccessToken, "POST", "/api/sites/"+file.Site+"/apply", bytes.NewReader(body), &out)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			code = exitFrom(out, status)
+			if code != exitPending {
+				break
+			}
+		}
+		if code == exitPending {
+			fmt.Fprintf(os.Stderr, "approval still pending; resume with wbr apply --resume %s\n", id)
+			return exitExpired
+		}
+		if code != 0 {
+			if !asJSON && out["error"] != nil {
+				fmt.Fprintln(os.Stderr, out["error"])
+			}
+			return code
+		}
+	}
+	if err := deployBuilt(creds, file); err != nil {
+		if err == nodebuild.ErrNoRuntime {
+			fmt.Fprintln(os.Stderr, err)
+			return exitRuntime
+		}
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if !asJSON {
+		fmt.Println("applied", file.Site)
+	}
+	return 0
+}
+
+func deployBuilt(creds clientCreds, file *manifest.File) error {
+	arch := "amd64"
+	var ci struct {
+		Arch string `json:"arch"`
+	}
+	if _, err := panelJSON(creds.PanelURL, creds.AccessToken, "GET", "/api/sites/"+file.Site+"/ci", nil, &ci); err == nil && ci.Arch != "" {
+		arch = ci.Arch
+	}
+	for _, route := range file.Routes {
+		var dir, uploadURL string
+		if route.Runtime == "node" {
+			dir = route.Root
+			if dir == "" {
+				dir = "."
+			}
+			major := route.Node
+			if i := strings.IndexByte(major, '.'); i > 0 {
+				major = major[:i]
+			}
+			if err := nodebuild.Run(dir, route.Entry, arch, major); err != nil {
+				return err
+			}
+			uploadURL = creds.PanelURL + "/api/sites/" + file.Site + "/routes/" + route.Name + "/deploy-zip"
+		} else {
+			dir = route.Static
+			uploadURL = creds.PanelURL + "/api/sites/" + file.Site + "/fs/extract"
+		}
+		zipPath, err := zipDir(dir)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(zipPath)
+		if err := postZip(uploadURL, creds.AccessToken, zipPath, route.Runtime == ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func postZip(url, token, zipPath string, extract bool) error {
+	buf := &bytes.Buffer{}
+	w := multipart.NewWriter(buf)
+	part, err := w.CreateFormFile("file", filepath.Base(zipPath))
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(zipPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := io.Copy(part, f); err != nil {
+		return err
+	}
+	if extract {
+		_ = w.WriteField("format", "zip")
+	}
+	_ = w.Close()
+	req, err := http.NewRequest("POST", url, buf)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("upload %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
+func zipDir(dir string) (string, error) {
+	out, err := os.CreateTemp("", "webor-*.zip")
+	if err != nil {
+		return "", err
+	}
+	out.Close()
+	cmd := exec.Command("zip", "-qr", out.Name(), ".")
+	cmd.Dir = dir
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		os.Remove(out.Name())
+		return "", fmt.Errorf("zip %s: %w", dir, err)
+	}
+	return out.Name(), nil
+}
+
+func readManifest(path string) (*manifest.File, error) {
+	f, _, err := readManifestBytes(path)
+	return f, err
+}
+
+func readManifestBytes(path string) (*manifest.File, []byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := manifest.Parse(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, data, nil
+}
+
+func exitFrom(out map[string]any, status int) int {
+	if code, ok := out["code"].(float64); ok && code != 0 {
+		return int(code)
+	}
+	if status >= 200 && status < 300 {
+		return 0
+	}
+	return 1
+}
+
+func normalizePanel(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("panel URL must be an http or https URL you type yourself")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func panelJSON(panel, token, method, path string, body io.Reader, dest any) (int, error) {
+	req, err := http.NewRequest(method, panel+path, body)
+	if err != nil {
+		return 0, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if dest != nil && len(b) > 0 {
+		_ = json.Unmarshal(b, dest)
+	}
+	return resp.StatusCode, nil
+}
+
+func credsPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = "."
+	}
+	return filepath.Join(dir, "webor", "credentials.json")
+}
+
+func saveCreds(c clientCreds) error {
+	path := credsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o600)
+}
+
+func loadCreds() (clientCreds, error) {
+	var c clientCreds
+	raw, err := os.ReadFile(credsPath())
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return c, err
+	}
+	if c.PanelURL == "" || c.AccessToken == "" {
+		return c, fmt.Errorf("not logged in")
+	}
+	return c, nil
+}
+
+func printApprovalPlan(preview map[string]any) {
+	args, _ := preview["args_json"].(string)
+	var doc struct {
+		Lines    []string `json:"lines"`
+		PlanHash string   `json:"plan_hash"`
+	}
+	if json.Unmarshal([]byte(args), &doc) == nil && len(doc.Lines) > 0 {
+		for _, line := range doc.Lines {
+			fmt.Println("-", line)
+		}
+		if doc.PlanHash != "" {
+			short := doc.PlanHash
+			if len(short) > 12 {
+				short = short[:12]
+			}
+			fmt.Println("plan", short)
+		}
+		return
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(preview)
+}
+
+func confirmTTY() bool {
+	info, err := os.Stdin.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	fmt.Fprint(os.Stderr, "Approve? [y/N] ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return false
+	}
+	line = strings.TrimSpace(strings.ToLower(line))
+	return line == "y" || line == "yes"
+}

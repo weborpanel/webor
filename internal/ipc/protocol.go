@@ -56,6 +56,7 @@ const (
 	OpEnsureLogrotate        = "EnsureLogrotate"
 	OpRequestApproval        = "RequestApproval"
 	OpApprove                = "Approve" // console / root only
+	OpDenyApproval           = "DenyApproval"
 	OpListApprovals          = "ListApprovals"
 	OpGetApproval            = "GetApproval" // panel may poll status by id
 	OpDangerousDemo          = "DangerousDemo"

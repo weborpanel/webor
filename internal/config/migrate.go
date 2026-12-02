@@ -149,6 +149,33 @@ CREATE TABLE mfa_challenges (
 CREATE INDEX mfa_challenges_hash ON mfa_challenges (token_hash);
 `,
 	},
+	{
+		version: 6,
+		name:    "006_cli_and_deny",
+		sql: `
+ALTER TABLE approvals ADD COLUMN denied_at TEXT;
+
+CREATE TABLE cli_devices (
+  id TEXT PRIMARY KEY,
+  device_hash TEXT NOT NULL UNIQUE,
+  user_code TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  approved_at TEXT,
+  credential_id TEXT
+);
+
+CREATE TABLE cli_credentials (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  refresh_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  refresh_expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+`,
+	},
 }
 
 // Migrate applies all pending schema migrations in order.

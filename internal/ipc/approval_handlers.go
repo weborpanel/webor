@@ -83,6 +83,31 @@ func makeApprove(store *auth.Store, log *audit.Logger) HandlerFunc {
 	}
 }
 
+func makeDenyApproval(store *auth.Store, log *audit.Logger) HandlerFunc {
+	return func(req Request, cred PeerCred) Response {
+		if store == nil {
+			return Response{ID: req.ID, OK: false, Error: "approvals not configured"}
+		}
+		if cred.UID != 0 {
+			return Response{ID: req.ID, OK: false, Error: "DenyApproval requires root (uid 0)"}
+		}
+		var args ApproveArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		by := args.ApprovedBy
+		if by == "" {
+			by = fmt.Sprintf("uid=%d pid=%d", cred.UID, cred.PID)
+		}
+		if err := store.Deny(args.ID, by); err != nil {
+			_ = log.Append(by, OpDenyApproval, args, err.Error())
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		_ = log.Append(by, OpDenyApproval, args, "ok")
+		return Response{ID: req.ID, OK: true, Message: "denied " + args.ID}
+	}
+}
+
 func makeGetApproval(store *auth.Store) HandlerFunc {
 	return func(req Request, _ PeerCred) Response {
 		if store == nil {
@@ -102,7 +127,9 @@ func makeGetApproval(store *auth.Store) HandlerFunc {
 		}
 		status := "pending"
 		expired := time.Now().UTC().After(a.ExpiresAt)
-		if a.UsedAt != nil {
+		if a.DeniedAt != nil {
+			status = "denied"
+		} else if a.UsedAt != nil {
 			status = "used"
 		} else if a.ApprovedBy != "" {
 			status = "approved"
@@ -123,6 +150,10 @@ func makeGetApproval(store *auth.Store) HandlerFunc {
 		}
 		if a.UsedAt != nil {
 			out["used_at"] = a.UsedAt.UTC().Format(time.RFC3339)
+		}
+		if a.DeniedAt != nil {
+			out["denied_at"] = a.DeniedAt.UTC().Format(time.RFC3339)
+			out["denied"] = true
 		}
 		raw, _ := json.Marshal(out)
 		return Response{ID: req.ID, OK: true, Message: string(raw)}

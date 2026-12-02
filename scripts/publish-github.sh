@@ -63,13 +63,15 @@ if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     --notes "$(notes)" \
     "${PRE[@]}"
 fi
+CLIENT=(${SRC}/wbr-*)
 gh release upload "$TAG" \
   --repo "$REPO" \
   --clobber \
   "${SRC}/webor-linux-amd64.tar.gz" \
   "${SRC}/webor-linux-arm64.tar.gz" \
   "${SRC}/SHA256SUMS" \
-  "${SRC}/VERSION"
+  "${SRC}/VERSION" \
+  "${CLIENT[@]}"
 
 # Rolling channel release (fixed download URLs)
 if gh release view "$CHANNEL" --repo "$REPO" >/dev/null 2>&1; then
@@ -90,6 +92,7 @@ UPLOAD=(
   "${SRC}/SHA256SUMS"
   "${SRC}/webor-linux-amd64.tar.gz"
   "${SRC}/webor-linux-arm64.tar.gz"
+  "${SRC}"/wbr-*
 )
 [[ -f "$INSTALL_SRC" ]] && UPLOAD+=("$INSTALL_SRC")
 

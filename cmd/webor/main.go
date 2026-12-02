@@ -123,6 +123,7 @@ func main() {
 		})
 	})
 	srv.MountAuth(mux)
+	srv.MountCLI(mux)
 	srv.MountSites(mux)
 	srv.MountPanel(mux)
 	srv.MountApprovals(mux)

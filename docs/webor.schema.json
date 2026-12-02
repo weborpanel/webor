@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://webor.dev/webor.schema.json",
+  "title": "webor.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "site"],
+  "properties": {
+    "version": { "const": 1 },
+    "site": { "type": "string", "minLength": 1 },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "path"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+          "path": { "type": "string", "pattern": "^/" },
+          "runtime": { "enum": ["node"] },
+          "node": { "type": "string" },
+          "entry": { "type": "string" },
+          "root": { "type": "string" },
+          "static": { "type": "string" },
+          "spa": { "type": "boolean" }
+        }
+      }
+    },
+    "databases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "engine"],
+        "properties": {
+          "name": { "type": "string" },
+          "engine": { "const": "sqlite" }
+        }
+      }
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine"],
+      "properties": { "engine": { "const": "valkey" } }
+    },
+    "cron": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "schedule", "runtime", "entry"],
+        "properties": {
+          "name": { "type": "string" },
+          "schedule": { "type": "string" },
+          "runtime": { "const": "node" },
+          "node": { "type": "string" },
+          "entry": { "type": "string" },
+          "root": { "type": "string" }
+        }
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^\\$\\{(db\\.[a-z][a-z0-9_]*\\.url|cache\\.url|secret\\.[A-Za-z_][A-Za-z0-9_]*)\\}$" }
+    }
+  }
+}

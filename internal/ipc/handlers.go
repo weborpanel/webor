@@ -70,6 +70,7 @@ func Handlers(ops *helper.Ops, store *auth.Store, log *audit.Logger) map[string]
 		OpEnsureLogrotate:        makeEnsureLogrotate(ops),
 		OpRequestApproval:        makeRequestApproval(store, log),
 		OpApprove:                makeApprove(store, log),
+		OpDenyApproval:           makeDenyApproval(store, log),
 		OpListApprovals:          makeListApprovals(store),
 		OpGetApproval:            makeGetApproval(store),
 		OpDangerousDemo:          makeDangerousDemo(store, log),

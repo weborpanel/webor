@@ -24,6 +24,7 @@ type Approval struct {
 	ExpiresAt  time.Time
 	UsedAt     *time.Time
 	ApprovedBy string
+	DeniedAt   *time.Time
 }
 
 // Store persists approvals in SQLite (helper-owned verification).
@@ -78,8 +79,13 @@ func newID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// Create inserts a pending approval (not yet console-approved).
+// Create inserts a pending approval using the store TTL (default 5 minutes).
 func (s *Store) Create(operation string, args any) (*Approval, error) {
+	return s.CreateWithTTL(operation, args, s.ttl())
+}
+
+// CreateWithTTL inserts a pending approval that expires after ttl.
+func (s *Store) CreateWithTTL(operation string, args any, ttl time.Duration) (*Approval, error) {
 	op := strings.TrimSpace(operation)
 	if op == "" {
 		return nil, fmt.Errorf("operation is required")
@@ -92,8 +98,11 @@ func (s *Store) Create(operation string, args any) (*Approval, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ttl <= 0 {
+		ttl = s.ttl()
+	}
 	now := s.now()
-	exp := now.Add(s.ttl())
+	exp := now.Add(ttl)
 	_, err = s.DB.Exec(
 		`INSERT INTO approvals (id, operation, args_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
 		id, op, argsJSON, now.Format(time.RFC3339Nano), exp.Format(time.RFC3339Nano),
@@ -124,6 +133,9 @@ func (s *Store) Approve(id, approvedBy string) error {
 	if err != nil {
 		return err
 	}
+	if a.DeniedAt != nil {
+		return fmt.Errorf("approval denied")
+	}
 	if a.UsedAt != nil {
 		return fmt.Errorf("approval already used")
 	}
@@ -142,6 +154,9 @@ func (s *Store) Consume(id, operation string, args any) error {
 	a, err := s.Get(id)
 	if err != nil {
 		return err
+	}
+	if a.DeniedAt != nil {
+		return fmt.Errorf("approval denied")
 	}
 	if a.ApprovedBy == "" {
 		return fmt.Errorf("approval not console-approved")
@@ -181,9 +196,9 @@ func (s *Store) Consume(id, operation string, args any) error {
 func (s *Store) ListPending() ([]Approval, error) {
 	now := s.now().Format(time.RFC3339Nano)
 	rows, err := s.DB.Query(`
-SELECT id, operation, args_json, created_at, expires_at, used_at, COALESCE(approved_by, '')
+SELECT id, operation, args_json, created_at, expires_at, used_at, COALESCE(approved_by, ''), denied_at
 FROM approvals
-WHERE used_at IS NULL AND expires_at > ?
+WHERE used_at IS NULL AND denied_at IS NULL AND expires_at > ?
 ORDER BY created_at DESC
 LIMIT 100`, now)
 	if err != nil {
@@ -194,8 +209,8 @@ LIMIT 100`, now)
 	for rows.Next() {
 		var a Approval
 		var created, expires string
-		var used sql.NullString
-		if err := rows.Scan(&a.ID, &a.Operation, &a.ArgsJSON, &created, &expires, &used, &a.ApprovedBy); err != nil {
+		var used, denied sql.NullString
+		if err := rows.Scan(&a.ID, &a.Operation, &a.ArgsJSON, &created, &expires, &used, &a.ApprovedBy, &denied); err != nil {
 			return nil, err
 		}
 		if a.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
@@ -211,6 +226,13 @@ LIMIT 100`, now)
 			}
 			a.UsedAt = &t
 		}
+		if denied.Valid && denied.String != "" {
+			t, err := time.Parse(time.RFC3339Nano, denied.String)
+			if err != nil {
+				t, _ = time.Parse(time.RFC3339, denied.String)
+			}
+			a.DeniedAt = &t
+		}
 		a.ArgsHash = ArgsHash(a.ArgsJSON)
 		out = append(out, a)
 	}
@@ -220,13 +242,13 @@ LIMIT 100`, now)
 // Get loads one approval by id.
 func (s *Store) Get(id string) (*Approval, error) {
 	row := s.DB.QueryRow(
-		`SELECT id, operation, args_json, created_at, expires_at, used_at, COALESCE(approved_by, '') FROM approvals WHERE id = ?`,
+		`SELECT id, operation, args_json, created_at, expires_at, used_at, COALESCE(approved_by, ''), denied_at FROM approvals WHERE id = ?`,
 		id,
 	)
 	var a Approval
 	var created, expires string
-	var used sql.NullString
-	if err := row.Scan(&a.ID, &a.Operation, &a.ArgsJSON, &created, &expires, &used, &a.ApprovedBy); err != nil {
+	var used, denied sql.NullString
+	if err := row.Scan(&a.ID, &a.Operation, &a.ArgsJSON, &created, &expires, &used, &a.ApprovedBy, &denied); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("approval not found")
 		}
@@ -246,6 +268,57 @@ func (s *Store) Get(id string) (*Approval, error) {
 		}
 		a.UsedAt = &t
 	}
+	if denied.Valid && denied.String != "" {
+		t, err := time.Parse(time.RFC3339Nano, denied.String)
+		if err != nil {
+			t, _ = time.Parse(time.RFC3339, denied.String)
+		}
+		a.DeniedAt = &t
+	}
 	a.ArgsHash = ArgsHash(a.ArgsJSON)
 	return &a, nil
+}
+
+// Deny marks a pending approval as rejected. The client sees this as denied.
+func (s *Store) Deny(id, by string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("approval id is required")
+	}
+	a, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	if a.UsedAt != nil {
+		return fmt.Errorf("approval already used")
+	}
+	if a.DeniedAt != nil {
+		return nil
+	}
+	if a.ApprovedBy != "" {
+		return fmt.Errorf("approval already approved")
+	}
+	now := s.now().Format(time.RFC3339Nano)
+	_, err = s.DB.Exec(`UPDATE approvals SET denied_at = ? WHERE id = ? AND denied_at IS NULL AND approved_by IS NULL`, now, id)
+	return err
+}
+
+// FindOpen returns an unused, undenied, unexpired approval with the same operation and canonical args.
+func (s *Store) FindOpen(operation string, args any) (*Approval, error) {
+	argsJSON, err := CanonicalArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	want := ArgsHash(argsJSON)
+	list, err := s.ListPending()
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		a := &list[i]
+		if a.Operation == operation && a.ArgsHash == want {
+			return a, nil
+		}
+	}
+	return nil, nil
 }

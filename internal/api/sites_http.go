@@ -80,6 +80,7 @@ func (s *Server) MountSites(mux *http.ServeMux) {
 	s.mountProcessRoutes(mux)
 	s.mountRuntimeRoutes(mux)
 	s.mountTokenRoutes(mux)
+	s.mountApplyRoutes(mux)
 	s.mountLimitsRoutes(mux)
 	s.mountDBAdminer(mux)
 }
@@ -96,7 +97,7 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) bool {
 
 // requireSiteToken allows a session or any valid deploy token bound to site.
 func (s *Server) requireSiteToken(w http.ResponseWriter, r *http.Request, site string) bool {
-	if s.sessionOK(r) != nil {
+	if s.sessionOK(r) != nil || s.cliOK(r) {
 		return true
 	}
 	tok := s.deployTokenOK(r)
@@ -113,7 +114,7 @@ func (s *Server) requireSiteToken(w http.ResponseWriter, r *http.Request, site s
 
 // requireSiteScope allows a session or a deploy token for site with the given scope.
 func (s *Server) requireSiteScope(w http.ResponseWriter, r *http.Request, site, scope string) bool {
-	if s.sessionOK(r) != nil {
+	if s.sessionOK(r) != nil || s.cliOK(r) {
 		return true
 	}
 	tok := s.deployTokenOK(r)
@@ -178,21 +179,21 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 		Command string `json:"command,omitempty"`
 	}
 	type siteView struct {
-		Name           string           `json:"name"`
-		Type           string           `json:"type"`
-		Root           string           `json:"root"`
-		Parent         string           `json:"parent,omitempty"`
-		Exec           string           `json:"exec,omitempty"`
-		Database       string           `json:"database,omitempty"` // legacy: first engine
-		Databases      []dbView         `json:"databases,omitempty"`
-		Cache          string           `json:"cache,omitempty"`
-		HTTPS          bool             `json:"https,omitempty"`
+		Name           string            `json:"name"`
+		Type           string            `json:"type"`
+		Root           string            `json:"root"`
+		Parent         string            `json:"parent,omitempty"`
+		Exec           string            `json:"exec,omitempty"`
+		Database       string            `json:"database,omitempty"` // legacy: first engine
+		Databases      []dbView          `json:"databases,omitempty"`
+		Cache          string            `json:"cache,omitempty"`
+		HTTPS          bool              `json:"https,omitempty"`
 		Routes         []backendViewJSON `json:"routes,omitempty"`
 		Runtime        *runtimeViewJSON  `json:"runtime,omitempty"`
-		SubdomainCount int              `json:"subdomain_count,omitempty"`
-		SocketProxy    bool             `json:"socket_proxy,omitempty"`
-		Cron           []string         `json:"cron,omitempty"`
-		Jobs           []string         `json:"jobs,omitempty"`
+		SubdomainCount int               `json:"subdomain_count,omitempty"`
+		SocketProxy    bool              `json:"socket_proxy,omitempty"`
+		Cron           []string          `json:"cron,omitempty"`
+		Jobs           []string          `json:"jobs,omitempty"`
 	}
 	out := make([]siteView, 0, len(cfg.Sites))
 	for _, site := range cfg.Sites {
@@ -418,8 +419,8 @@ func (s *Server) handleSiteHTTPS(w http.ResponseWriter, r *http.Request) {
 		}
 		if !rep.OK || !dnscheck.CanIssueCertificate(rep) {
 			s.writeJSON(w, 400, map[string]any{
-				"ok":    false,
-				"error": "DNS not ready for certificate issuance",
+				"ok":     false,
+				"error":  "DNS not ready for certificate issuance",
 				"report": rep,
 			})
 			return

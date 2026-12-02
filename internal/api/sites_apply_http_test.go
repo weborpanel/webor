@@ -1,0 +1,201 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/weborpanel/webor/internal/api"
+	"github.com/weborpanel/webor/internal/auth"
+	"github.com/weborpanel/webor/internal/config"
+	"github.com/weborpanel/webor/internal/manifest"
+)
+
+const applyYAML = `
+version: 1
+site: example.com
+routes:
+  - name: web
+    path: /
+    static: dist
+    spa: true
+`
+
+func newApplyServer(t *testing.T) (*httptest.Server, *auth.Account, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := config.OpenDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	acct := &auth.Account{DB: db}
+	setup, _, err := acct.EnsureSetupToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acct.CompleteSetup(setup, "admin@example.com", "correct-horse"); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := acct.CreateSession("127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "config.yaml")
+	srv := &api.Server{Account: acct, ConfigPath: cfgPath, StateDir: dir}
+	mux := http.NewServeMux()
+	srv.MountSites(mux)
+	srv.MountCLI(mux)
+	return httptest.NewServer(mux), acct, sess, cfgPath
+}
+
+func postApply(t *testing.T, ts *httptest.Server, authz, manifest string, extra map[string]any) (int, map[string]any) {
+	t.Helper()
+	body := map[string]any{"manifest": manifest}
+	for k, v := range extra {
+		body[k] = v
+	}
+	raw, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", ts.URL+"/api/sites/example.com/apply", bytes.NewReader(raw))
+	if authz != "" {
+		if len(authz) > 6 && authz[:6] == "Bearer" {
+			req.Header.Set("Authorization", authz)
+		} else {
+			req.AddCookie(&http.Cookie{Name: "webor_session", Value: authz})
+		}
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestApplyDryRunWritesNothing(t *testing.T) {
+	ts, _, sess, cfgPath := newApplyServer(t)
+	defer ts.Close()
+	before, _ := os.ReadFile(cfgPath)
+	status, out := postApply(t, ts, sess, applyYAML, map[string]any{"dry_run": true})
+	if status != 200 || out["dry_run"] != true || out["hash"] == "" {
+		t.Fatalf("dry run: %d %+v", status, out)
+	}
+	after, _ := os.ReadFile(cfgPath)
+	if string(before) != string(after) {
+		t.Fatalf("dry run wrote config: %s", after)
+	}
+	status2, out2 := postApply(t, ts, sess, applyYAML, map[string]any{"dry_run": true})
+	if out["hash"] != out2["hash"] || status2 != 200 {
+		t.Fatalf("hash drift %v %v", out["hash"], out2["hash"])
+	}
+}
+
+func TestApplySwappedPlan(t *testing.T) {
+	ts, _, sess, _ := newApplyServer(t)
+	defer ts.Close()
+	_, out := postApply(t, ts, sess, applyYAML, map[string]any{"dry_run": true})
+	status, swapped := postApply(t, ts, sess, applyYAML, map[string]any{"hash": "deadbeef"})
+	if status != 409 || swapped["code"] != float64(12) {
+		t.Fatalf("swap: %d %+v (first hash %v)", status, swapped, out["hash"])
+	}
+}
+
+func TestSecondApplyNoChange(t *testing.T) {
+	ts, _, sess, _ := newApplyServer(t)
+	defer ts.Close()
+	status, out := postApply(t, ts, sess, applyYAML, nil)
+	if status != 200 || out["code"] != float64(0) {
+		t.Fatalf("first: %d %+v", status, out)
+	}
+	status, out = postApply(t, ts, sess, applyYAML, nil)
+	if status != 200 {
+		t.Fatalf("second: %d %+v", status, out)
+	}
+	actions, _ := out["actions"].([]any)
+	if len(actions) != 0 {
+		t.Fatalf("second actions: %+v", out)
+	}
+}
+
+func TestDeployTokenCannotCreateSite(t *testing.T) {
+	ts, acct, _, _ := newApplyServer(t)
+	defer ts.Close()
+	plain, _, err := acct.CreateDeployToken("example.com", "ci", auth.AllDeployScopes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, out := postApply(t, ts, "Bearer "+plain, applyYAML, nil)
+	if status != 403 || out["error"] != "deploy token cannot create a site" {
+		t.Fatalf("token create: %d %+v", status, out)
+	}
+}
+
+func TestDeployTokenPendingPrivileged(t *testing.T) {
+	ts, acct, sess, _ := newApplyServer(t)
+	defer ts.Close()
+	if status, out := postApply(t, ts, sess, applyYAML, nil); status != 200 {
+		t.Fatalf("setup: %d %+v", status, out)
+	}
+	plain, _, err := acct.CreateDeployToken("example.com", "ci", auth.AllDeployScopes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yaml := applyYAML + "cache:\n  engine: valkey\n"
+	status, out := postApply(t, ts, "Bearer "+plain, yaml, nil)
+	if status != 409 || out["code"] != float64(13) {
+		t.Fatalf("ci pending: %d %+v", status, out)
+	}
+}
+
+func TestApprovalDenyExpireReplay(t *testing.T) {
+	ts, acct, sess, _ := newApplyServer(t)
+	defer ts.Close()
+	yaml := applyYAML + "cache:\n  engine: valkey\n"
+	status, out := postApply(t, ts, sess, yaml, nil)
+	if status != 409 || out["code"] != float64(13) {
+		t.Fatalf("open: %d %+v", status, out)
+	}
+	id, _ := out["approval_id"].(string)
+	store := &auth.Store{DB: acct.DB}
+	if err := store.Deny(id, "root"); err != nil {
+		t.Fatal(err)
+	}
+	status, denied := postApply(t, ts, sess, yaml, map[string]any{"approval_id": id})
+	if denied["code"] != float64(11) {
+		t.Fatalf("deny: %d %+v", status, denied)
+	}
+
+	status, out = postApply(t, ts, sess, yaml, nil)
+	id, _ = out["approval_id"].(string)
+	if status != 409 {
+		t.Fatalf("reopen: %d %+v", status, out)
+	}
+	if _, err := acct.DB.Exec(`UPDATE approvals SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	_, expired := postApply(t, ts, sess, yaml, map[string]any{"approval_id": id})
+	if expired["code"] != float64(10) {
+		t.Fatalf("expire: %+v", expired)
+	}
+
+	status, out = postApply(t, ts, sess, yaml, nil)
+	id, _ = out["approval_id"].(string)
+	if err := store.Approve(id, "root"); err != nil {
+		t.Fatal(err)
+	}
+	status, done := postApply(t, ts, sess, yaml, map[string]any{"approval_id": id})
+	if status != 200 || done["code"] != float64(0) {
+		t.Fatalf("consume: %d %+v", status, done)
+	}
+	_, replay := postApply(t, ts, sess, yaml, map[string]any{"approval_id": id})
+	if replay["code"] != float64(12) {
+		t.Fatalf("replay: %+v", replay)
+	}
+	_ = manifest.ApplyOp
+}

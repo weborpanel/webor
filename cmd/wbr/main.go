@@ -30,6 +30,8 @@ func main() {
 		fmt.Println(version.Version)
 	case "approve":
 		os.Exit(runApprove(os.Args[2:]))
+	case "login", "logout", "apply", "validate", "secrets":
+		os.Exit(runClient(os.Args[1:]))
 	case "request-approval":
 		os.Exit(runRequestApproval(os.Args[2:]))
 	case "doctor":
@@ -133,6 +135,23 @@ func runApprove(args []string) int {
 		_ = enc.Encode(rows)
 		return 0
 	}
+	if fs.Arg(0) == "deny" {
+		if fs.NArg() < 2 {
+			fmt.Fprintln(os.Stderr, "usage: wbr approve deny <approval-id>")
+			return 2
+		}
+		raw, _ := json.Marshal(ipc.ApproveArgs{ID: fs.Arg(1), ApprovedBy: "wbr"})
+		resp, err := ipc.Call(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpDenyApproval, Args: raw})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		printResp(resp)
+		if !resp.OK {
+			return 1
+		}
+		return 0
+	}
 	id := fs.Arg(0)
 	// Preview what root is approving (operation + bound args).
 	prevRaw, _ := json.Marshal(ipc.GetApprovalArgs{ID: id})
@@ -150,11 +169,13 @@ func runApprove(args []string) int {
 	if err := json.Unmarshal([]byte(prev.Message), &preview); err != nil {
 		fmt.Println(prev.Message)
 	} else {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(preview)
+		printApprovalPlan(preview)
 	}
 	fmt.Println()
+	if !confirmTTY() {
+		fmt.Fprintln(os.Stderr, "refusing to approve without a terminal confirmation")
+		return 1
+	}
 	raw, _ := json.Marshal(ipc.ApproveArgs{ID: id, ApprovedBy: "wbr"})
 	resp, err := ipc.Call(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpApprove, Args: raw})
 	if err != nil {
@@ -495,7 +516,13 @@ Usage:
   wbr logs rotate                  (via helper; used by webor-logrotate.timer)
   wbr request-approval -domain example.com [-op DeleteSiteUser -delete-data]
   wbr approve list                 (root)
-  wbr approve <approval-id>        (root; console step-up)
+  wbr approve <approval-id>        (root; prints the plan and asks)
+  wbr approve deny <approval-id>   (root)
+  wbr login <panel-url>            (laptop; device code, password and TOTP)
+  wbr logout
+  wbr validate [webor.yaml]
+  wbr apply [--dry-run] [--prune] [--resume id] [--json]
+  wbr secrets set KEY              (write-only; prompts for the value)
   wbr recover totp                 (root; clear 2FA after lockout; SSH to VPS)
   wbr panel listen -host 127.0.0.1|0.0.0.0
                                    (root; lock or restore panel public bind)

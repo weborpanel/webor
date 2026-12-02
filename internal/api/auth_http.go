@@ -258,6 +258,14 @@ func bearerToken(r *http.Request) string {
 }
 
 // deployTokenOK validates a site-scoped deploy token from the Bearer header.
+func (s *Server) cliOK(r *http.Request) bool {
+	if s.Account == nil {
+		return false
+	}
+	_, err := s.Account.LookupCLI(bearerToken(r))
+	return err == nil
+}
+
 func (s *Server) deployTokenOK(r *http.Request) *auth.DeployToken {
 	plain := bearerToken(r)
 	if plain == "" || s.Account == nil {
