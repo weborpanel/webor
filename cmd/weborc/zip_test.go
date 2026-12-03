@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestPrepareStaticExisting(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Mkdir("dist", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareStatic("dist"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareStaticMissingWithoutPackage(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := prepareStatic("dist"); err == nil {
+		t.Fatal("expected an error when dist and package.json are missing")
+	}
+}
+
 func TestZipDir(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "server.js"), []byte("ok"), 0o644); err != nil {

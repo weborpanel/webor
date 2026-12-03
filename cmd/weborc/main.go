@@ -354,6 +354,9 @@ func deployBuilt(creds clientCreds, file *manifest.File) error {
 			uploadURL = creds.PanelURL + "/api/sites/" + file.Site + "/routes/" + route.Name + "/deploy-zip"
 		} else {
 			dir = route.Static
+			if err := prepareStatic(dir); err != nil {
+				return err
+			}
 			uploadURL = creds.PanelURL + "/api/sites/" + file.Site + "/fs/extract"
 		}
 		zipPath, err := zipDir(dir)
@@ -401,6 +404,40 @@ func postZip(url, token, zipPath string, extract bool) error {
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("upload %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
+// prepareStatic makes sure a static route directory exists. A missing
+// directory is built with npm when the repository has a package.json.
+func prepareStatic(dir string) error {
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		return nil
+	}
+	if _, err := os.Stat("package.json"); err != nil {
+		return fmt.Errorf("static directory %s does not exist", dir)
+	}
+	npm, err := exec.LookPath("npm")
+	if err != nil {
+		return fmt.Errorf("static directory %s does not exist; install Node.js and build it", dir)
+	}
+	fmt.Fprintf(os.Stderr, "building static files into %s\n", dir)
+	if _, err := os.Stat("node_modules"); err != nil {
+		cmd := exec.Command(npm, "ci")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("npm ci: %w", err)
+		}
+	}
+	cmd := exec.Command(npm, "run", "build")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("npm run build: %w", err)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return fmt.Errorf("build finished but %s is still missing", dir)
 	}
 	return nil
 }
