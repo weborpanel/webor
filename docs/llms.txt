@@ -16,9 +16,9 @@ Postgres and MariaDB are supported in the panel and are out of scope for this fi
 
 ## Who does what
 
-A person runs `weborc login https://panel.example.com` and then `weborc apply` on a laptop. That creates the site, the routes, and SQLite. Valkey, cron, and generated secrets print `sudo wbr approve <id>`. Root reads the plain plan on the server and confirms it. The agent never runs that command.
+A person runs `weborc login https://panel.example.com` and then `weborc apply` on a laptop. That creates the site, the routes, and SQLite. Valkey, cron, and generated secrets print `sudo wbr approve <id>`. The same request is on the panel's Approvals page with the command ready to copy. Root reads the plain plan on the server and confirms it. The agent never runs that command.
 
-After that, local `weborc apply` builds Node in an Ubuntu 22.04 container and uploads it. A missing container runtime stops with exit 4. GitHub Actions only upload code, using `weborpanel/node-action@v1` (b40bc97) and `weborpanel/deploy-action@v1` (3f22343). If a privileged resource is still missing, the job exits 13 immediately.
+After that, local `weborc apply` builds Node in an Ubuntu 22.04 container and uploads it. A static route whose folder is missing gets `npm ci` and `npm run build` first. A missing container runtime stops with exit 4. GitHub Actions only upload code, using `weborpanel/node-action@v1` (b40bc97) and `weborpanel/deploy-action@v1` (3f22343). If a privileged resource is still missing, the job exits 13 immediately.
 
 `weborc apply` does not delete. `weborc apply --prune` detaches a route, database, cache, or cron after approval and leaves the data in place.
 

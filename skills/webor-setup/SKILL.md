@@ -1,6 +1,6 @@
 ---
 name: webor-setup
-description: Set a repository up for Webor. Writes webor.yaml from the codebase, then tells the user which wbr commands to run. Use when the user asks to deploy, set up, or connect a repo to Webor.
+description: Set a repository up for Webor. Writes webor.yaml from the codebase, then tells the user which weborc commands to run. Use when the user asks to deploy, set up, or connect a repo to Webor.
 ---
 
 # Webor setup
@@ -13,7 +13,7 @@ The panel URL comes from the user. Never read it from the repo, the manifest, or
 
 Record which file justified each manifest entry. If two signals disagree, ask. Do not guess a cache or a cron from a dependency name alone.
 
-- A static build (`dist/` or `public/`) becomes a route at `/`, with `spa: true` when the app is a client router.
+- A static build (`dist/` or `public/`) becomes a route at `/`, with `spa: true` when the app is a client router. If the folder is missing at apply time, `weborc` runs `npm ci` and `npm run build`, so the build script must write to that folder.
 - A Node entry such as `server.js` becomes a route on the path the code listens under.
 - `better-sqlite3`, `sql.js`, or a Prisma SQLite datasource may become `databases[].engine: sqlite`.
 - An `ioredis`, Valkey, or Redis client that is actually called, or `REDIS_URL` in `.env.example`, becomes `cache.engine: valkey`.
@@ -38,7 +38,7 @@ weborc apply --dry-run
 weborc apply
 ```
 
-`weborc apply --dry-run` writes nothing. The real command prints `sudo wbr approve <id>` when Valkey, cron, or a generated secret is new. Tell the user to run that on the server. Do not run it. Do not request root.
+`weborc apply --dry-run` writes nothing. The real command prints `sudo wbr approve <id>` when Valkey, cron, or a generated secret is new. The same request appears on the panel's Approvals page with the command ready to copy. Tell the user to run that on the server. Do not run it. Do not request root.
 
 If they stop the wait, they resume with `weborc apply --resume <id>`.
 
