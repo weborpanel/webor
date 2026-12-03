@@ -406,19 +406,28 @@ func postZip(url, token, zipPath string, extract bool) error {
 }
 
 func zipDir(dir string) (string, error) {
-	out, err := os.CreateTemp("", "webor-*.zip")
+	f, err := os.CreateTemp("", "webor-*.zip")
 	if err != nil {
 		return "", err
 	}
-	out.Close()
-	cmd := exec.Command("zip", "-qr", out.Name(), ".")
-	cmd.Dir = dir
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		os.Remove(out.Name())
-		return "", fmt.Errorf("zip %s: %w", dir, err)
+	name := f.Name()
+	f.Close()
+	// zip updates an existing archive. The temp file is empty, which is not a zip.
+	if err := os.Remove(name); err != nil {
+		return "", err
 	}
-	return out.Name(), nil
+	cmd := exec.Command("zip", "-qr", name, ".")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		os.Remove(name)
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			return "", fmt.Errorf("zip %s: %w", dir, err)
+		}
+		return "", fmt.Errorf("zip %s: %w: %s", dir, err, msg)
+	}
+	return name, nil
 }
 
 func readManifest(path string) (*manifest.File, error) {
