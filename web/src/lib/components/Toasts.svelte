@@ -16,6 +16,19 @@
 		<div class={['toast', t.kind]} role={t.kind === 'error' ? 'alert' : 'status'}>
 			<span class="icon"><Icon name={ICON[t.kind]} size={16} /></span>
 			<p>{t.message}</p>
+			{#if t.action}
+				{@const action = t.action}
+				<button
+					type="button"
+					class="action"
+					onclick={async () => {
+						toasts.dismiss(t.id);
+						await action.onclick();
+					}}
+				>
+					{action.label}
+				</button>
+			{/if}
 			<button type="button" class="close" aria-label="Dismiss" onclick={() => toasts.dismiss(t.id)}>
 				<Icon name="x" size={14} />
 			</button>
@@ -38,7 +51,7 @@
 	.toast {
 		pointer-events: auto;
 		display: grid;
-		grid-template-columns: auto 1fr auto;
+		grid-template-columns: auto 1fr auto auto;
 		gap: 0.6rem;
 		align-items: start;
 		padding: 0.75rem 0.85rem;
@@ -85,6 +98,22 @@
 
 	.warn .icon {
 		color: var(--warn);
+	}
+
+	.action {
+		background: none;
+		border: 0;
+		padding: 0.1rem 0.45rem;
+		font: inherit;
+		font-size: 0.85rem;
+		font-weight: 800;
+		color: var(--accent);
+		cursor: pointer;
+		border-radius: 4px;
+	}
+
+	.action:hover {
+		background: var(--accent-soft);
 	}
 
 	.close {

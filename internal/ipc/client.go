@@ -9,6 +9,11 @@ import (
 
 // Call sends one request over the helper Unix socket and returns the response.
 func Call(socketPath string, req Request) (Response, error) {
+	return CallTimeout(socketPath, req, 60*time.Second)
+}
+
+// CallTimeout is Call with a caller-chosen deadline for slow operations (e.g. zipping).
+func CallTimeout(socketPath string, req Request, timeout time.Duration) (Response, error) {
 	if socketPath == "" {
 		socketPath = DefaultSocketPath
 	}
@@ -17,7 +22,7 @@ func Call(socketPath string, req Request) (Response, error) {
 		return Response{}, fmt.Errorf("dial helper: %w", err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(60 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		return Response{}, fmt.Errorf("encode: %w", err)

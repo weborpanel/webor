@@ -10,6 +10,7 @@
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import ContextMenu, { type ContextMenuItem } from '#lib/components/ContextMenu.svelte';
 	import SiteUploadModal from '#lib/components/SiteUploadModal.svelte';
+	import TrashPanel from '#lib/components/TrashPanel.svelte';
 	import { getSite } from '#lib/site/context.svelte.ts';
 	import { request, errorMessage, sitePath } from '#lib/api.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
@@ -40,6 +41,9 @@
 	let lastClicked = $state<string | null>(null);
 	let clipboard = $state.raw<Clip | null>(null);
 	let busy = $state(false);
+	let zipBusy = $state(false);
+	let view = $state<'files' | 'trash'>('files');
+	let trashCount = $state<number | null>(null);
 	let appNoteDismissed = $state(
 		typeof localStorage !== 'undefined' && localStorage.getItem(APP_NOTE_KEY) === '1'
 	);
@@ -85,6 +89,8 @@
 	let menuKind = $state<'row' | 'blank'>('blank');
 
 	const canWrite = $derived(tree !== 'logs');
+	/** Deletes in every tree except logs go to the trash (restorable for 30 days). */
+	const canTrash = $derived(tree !== 'logs');
 	const editorDirty = $derived(editorContent !== editorOriginal);
 	const editorBytes = $derived(new TextEncoder().encode(editorContent).length);
 	const maxEditBytes = 1024 * 1024;
@@ -139,7 +145,7 @@
 		if (n === 1) {
 			const e = selectedEntries[0];
 			if (e.type === 'dir') {
-				items.push({ id: 'open', label: 'Open' });
+				items.push({ id: 'open', label: 'Open' }, { id: 'download-zip', label: 'Download as zip' });
 			} else {
 				if (isImage(e.name)) items.push({ id: 'preview', label: 'Preview' });
 				else if (isProbablyText(e.name)) items.push({ id: 'edit', label: 'Edit' });
@@ -148,13 +154,17 @@
 			}
 			if (canWrite) items.push({ id: 'rename', label: 'Rename' });
 			if (canWrite) items.push({ id: 'sep1', label: '', separator: true });
+		} else if (n > 1) {
+			items.push({ id: 'download-zip', label: `Download ${n} items as zip` });
+			items.push({ id: 'sep0', label: '', separator: true });
 		}
 		if (canWrite) {
 			items.push({ id: 'copy', label: 'Copy' }, { id: 'cut', label: 'Cut' });
 			if (clipboard) items.push({ id: 'paste', label: 'Paste' });
 			items.push({ id: 'sep2', label: '', separator: true });
 		}
-		items.push({ id: 'delete', label: 'Delete', danger: true });
+		items.push({ id: 'delete', label: canTrash ? 'Move to trash' : 'Delete', danger: true });
+		if (canTrash) items.push({ id: 'delete-permanent', label: 'Delete permanently', danger: true });
 		return items;
 	});
 
@@ -228,7 +238,8 @@
 	}
 
 	function switchTree(next: FsTree) {
-		if (next === tree) return;
+		if (view === 'trash') view = 'files';
+		else if (next === tree) return;
 		selected = [];
 		clipboard = null;
 		lastClicked = null;
@@ -363,40 +374,140 @@
 		}
 	}
 
-	async function doDeleteSelected(list = selectedEntries) {
+	type BatchResult = { path?: string; id?: string; ok: boolean; error?: string };
+	type BatchResponse = {
+		results?: BatchResult[];
+		trashed?: boolean;
+		succeeded?: number;
+		failed?: number;
+	};
+
+	async function undoTrash(ids: string[]) {
+		try {
+			const r = await request(sitePath(site.name, '/fs/trash/restore'), {
+				method: 'POST',
+				json: { ids }
+			});
+			if (!r.ok) toasts.error(r.data.error || 'Could not restore');
+			else toasts.success('Restored');
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		}
+		if (view === 'files') await load();
+	}
+
+	async function doDeleteSelected(list = selectedEntries, permanent = false) {
 		if (!list.length) return;
 		const multi = list.length > 1;
 		const hasDir = list.some((e) => e.type === 'dir');
-		const ok = await confirmDialog({
-			title: multi ? `Delete ${list.length} items?` : list[0].type === 'dir' ? `Delete folder ${list[0].name}?` : `Delete ${list[0].name}?`,
-			message: hasDir
-				? 'Folders and their contents will be removed permanently.'
-				: 'Selected files will be removed permanently.',
-			confirmLabel: 'Delete',
-			danger: true,
-			typeToConfirm: !multi && list[0].type === 'dir' ? list[0].name : undefined
-		});
+		const toTrash = canTrash && !permanent;
+		const what = multi ? `${list.length} items` : list[0].name;
+		const ok = await confirmDialog(
+			toTrash
+				? {
+						title: multi ? `Move ${list.length} items to trash?` : `Move ${what} to trash?`,
+						message: hasDir
+							? 'Folders and their contents move to the trash. You can restore them for 30 days.'
+							: 'You can restore these from the trash for 30 days.',
+						confirmLabel: 'Move to trash'
+					}
+				: {
+						title: multi
+							? `Delete ${list.length} items permanently?`
+							: list[0].type === 'dir'
+								? `Delete folder ${list[0].name} permanently?`
+								: `Delete ${list[0].name} permanently?`,
+						message: hasDir
+							? 'Folders and their contents will be removed permanently. This cannot be undone.'
+							: 'Selected files will be removed permanently. This cannot be undone.',
+						confirmLabel: 'Delete permanently',
+						danger: true,
+						typeToConfirm: !multi && list[0].type === 'dir' ? list[0].name : undefined
+					}
+		);
 		if (!ok) return;
 		busy = true;
 		try {
-			for (const entry of list) {
-				const path = joinPath(cwd, entry.name);
-				const q = new URLSearchParams({ path, tree });
-				if (entry.type === 'dir') q.set('recursive', '1');
-				const r = await request(`${sitePath(site.name, '/fs')}?${q}`, { method: 'DELETE' });
-				if (!r.ok) {
-					toasts.error(r.data.error || `Delete failed: ${entry.name}`);
-					await load();
-					return;
+			const r = await request<BatchResponse>(sitePath(site.name, '/fs/delete-batch'), {
+				method: 'POST',
+				json: {
+					tree,
+					paths: list.map((e) => joinPath(cwd, e.name)),
+					recursive: hasDir,
+					permanent: !toTrash
 				}
+			});
+			const results = r.data.results ?? [];
+			const done = results.filter((x) => x.ok);
+			const failed = results.filter((x) => !x.ok);
+			if (!results.length) {
+				toasts.error(r.data.error || 'Delete failed');
+			} else if (failed.length) {
+				const first = failed[0];
+				toasts.error(
+					`${done.length ? `${done.length} deleted, ` : ''}${failed.length} failed: ${first.path ?? ''} ${first.error ?? ''}`.trim()
+				);
+			} else if (toTrash) {
+				const ids = done.map((x) => x.id).filter((id): id is string => !!id);
+				const msg = done.length === 1 ? `Moved ${what} to trash` : `Moved ${done.length} items to trash`;
+				if (ids.length) toasts.successWithAction(msg, { label: 'Undo', onclick: () => undoTrash(ids) });
+				else toasts.success(msg);
+				if (trashCount !== null) trashCount += done.length;
+			} else {
+				toasts.success('Deleted');
 			}
-			toasts.success('Deleted');
 			await load();
 		} catch (e) {
 			toasts.error(errorMessage(e));
 		} finally {
 			busy = false;
 		}
+	}
+
+	function triggerDownload(href: string) {
+		const a = document.createElement('a');
+		a.href = href;
+		a.rel = 'noopener';
+		document.body.appendChild(a);
+		a.click();
+		a.remove();
+	}
+
+	/** Single file downloads directly; anything else is zipped server-side. */
+	async function downloadSelected(list = selectedEntries) {
+		if (!list.length || zipBusy) return;
+		if (list.length === 1 && list[0].type === 'file') {
+			download(list[0]);
+			return;
+		}
+		zipBusy = true;
+		try {
+			const r = await request<{ token?: string; filename?: string }>(
+				sitePath(site.name, '/fs/archive'),
+				{ method: 'POST', json: { tree, dir: cwd, names: list.map((e) => e.name) } }
+			);
+			if (!r.ok || !r.data.token) {
+				toasts.error(r.data.error || 'Could not create zip');
+				return;
+			}
+			const q = new URLSearchParams({ filename: r.data.filename || 'download.zip' });
+			triggerDownload(`${sitePath(site.name, `/fs/archive/${r.data.token}`)}?${q}`);
+			toasts.success(`Downloading ${r.data.filename ?? 'zip'}`);
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			zipBusy = false;
+		}
+	}
+
+	function openTrash() {
+		selected = [];
+		view = 'trash';
+	}
+
+	function closeTrash() {
+		view = 'files';
+		void load();
 	}
 
 	async function doExtractSelected() {
@@ -613,8 +724,14 @@
 			case 'paste':
 				void doPaste();
 				break;
+			case 'download-zip':
+				void downloadSelected();
+				break;
 			case 'delete':
 				void doDeleteSelected();
+				break;
+			case 'delete-permanent':
+				void doDeleteSelected(selectedEntries, true);
 				break;
 			case 'new-file':
 				startNewFile();
@@ -628,8 +745,19 @@
 		}
 	}
 
+	async function refreshTrashCount() {
+		if (!canTrash) return;
+		try {
+			const r = await request<{ items?: unknown[] }>(sitePath(site.name, '/fs/trash'));
+			if (r.ok) trashCount = r.data.items?.length ?? 0;
+		} catch {
+			/* badge is best effort */
+		}
+	}
+
 	onMount(() => {
 		void load(cwd, { replaceUrl: true });
+		void refreshTrashCount();
 	});
 </script>
 
@@ -655,6 +783,11 @@
 			<button type="button" class="wbr-btn wbr-btn-ghost sm" disabled={loading || busy} onclick={() => load()} aria-label="Refresh">
 				<Icon name="refresh" size={14} />
 			</button>
+			{#if view === 'trash'}
+				<button type="button" class="wbr-btn wbr-btn-ghost sm" onclick={closeTrash}>
+					Back to files
+				</button>
+			{:else}
 			{#if canWrite}
 				<button type="button" class="wbr-btn wbr-btn-ghost sm" onclick={startNewFile}>
 					<Icon name="file" size={14} /> New file
@@ -681,14 +814,24 @@
 						</button>
 					{/if}
 				{/if}
+				<button
+					type="button"
+					class="wbr-btn wbr-btn-ghost sm"
+					disabled={busy || zipBusy}
+					onclick={() => downloadSelected()}
+				>
+					<Icon name="download" size={14} />
+					{zipBusy ? 'Zipping…' : selected.length === 1 && selectedEntries[0]?.type === 'file' ? 'Download' : 'Download zip'}
+				</button>
 				<button type="button" class="wbr-btn wbr-btn-ghost sm" disabled={busy} onclick={() => doDeleteSelected()}>
-					<Icon name="trash" size={14} /> Delete
+					<Icon name="trash" size={14} /> {canTrash ? 'Trash' : 'Delete'}
 				</button>
 			{/if}
 			{#if canWrite && clipboard}
 				<button type="button" class="wbr-btn wbr-btn-ghost sm" disabled={busy} onclick={() => doPaste()}>
 					<Icon name="clipboard" size={14} /> Paste ({clipboard.paths.length})
 				</button>
+			{/if}
 			{/if}
 		</div>
 	{/snippet}
@@ -698,16 +841,33 @@
 			<button
 				type="button"
 				role="tab"
-				class={['tree-btn', tree === t && 'on']}
-				aria-selected={tree === t}
+				class={['tree-btn', view === 'files' && tree === t && 'on']}
+				aria-selected={view === 'files' && tree === t}
 				disabled={loading || busy}
 				onclick={() => switchTree(t)}
 			>
 				{t}
 			</button>
 		{/each}
+		<button
+			type="button"
+			role="tab"
+			class={['tree-btn', 'trash-btn', view === 'trash' && 'on']}
+			aria-selected={view === 'trash'}
+			disabled={busy}
+			onclick={openTrash}
+		>
+			<Icon name="trash" size={13} /> trash{#if trashCount}<span class="badge">{trashCount}</span>{/if}
+		</button>
 	</div>
 
+	{#if view === 'trash'}
+		<TrashPanel
+			siteName={site.name}
+			oncount={(n) => (trashCount = n)}
+			onrestored={() => void load()}
+		/>
+	{:else}
 	<nav class="crumbs" aria-label="Path">
 		{#each crumbs as c, i (c.path)}
 			{#if i > 0}<span class="sep">/</span>{/if}
@@ -799,7 +959,17 @@
 							<td class="num">{e.type === 'dir' ? '—' : formatBytes(e.size)}</td>
 							<td class="date">{e.mtime ? new Date(e.mtime * 1000).toLocaleString() : '—'}</td>
 							<td class="acts">
-								{#if e.type === 'file'}
+								{#if e.type === 'dir'}
+									<button
+										type="button"
+										class="icon-btn"
+										title="Download as zip"
+										disabled={zipBusy}
+										onclick={() => downloadSelected([e])}
+									>
+										<Icon name="download" size={14} />
+									</button>
+								{:else}
 									{#if isImage(e.name)}
 										<button type="button" class="icon-btn" title="Preview" onclick={() => openPreview(e)}>
 											<Icon name="image" size={14} />
@@ -821,7 +991,7 @@
 								<button
 									type="button"
 									class="icon-btn danger"
-									title="Delete"
+									title={canTrash ? 'Move to trash' : 'Delete'}
 									onclick={() => doDeleteSelected([e])}
 								>
 									<Icon name="trash" size={14} />
@@ -833,6 +1003,7 @@
 			</table>
 		{/if}
 	</div>
+	{/if}
 </Card>
 
 <ContextMenu bind:open={menuOpen} x={menuX} y={menuY} items={menuItems} onselect={onMenuSelect} />
@@ -1024,6 +1195,24 @@
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
+	}
+
+	.trash-btn {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+	}
+
+	.badge {
+		min-width: 1.1rem;
+		padding: 0 0.3rem;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--bg, #fff);
+		font-size: 0.7rem;
+		line-height: 1.1rem;
+		text-align: center;
 	}
 
 	.tree-btn:disabled {

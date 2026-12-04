@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/weborpanel/webor/internal/config"
+	"github.com/weborpanel/webor/internal/helper"
 	"github.com/weborpanel/webor/internal/logging"
 	"github.com/weborpanel/webor/internal/panelenv"
 	"github.com/weborpanel/webor/internal/sites"
@@ -264,6 +265,76 @@ func ValidateCopyPublicArgs(a CopyPublicArgs) error {
 // ValidateDeletePublicPathArgs validates DeletePublicPath arguments.
 func ValidateDeletePublicPathArgs(a DeletePublicPathArgs) error {
 	return validateTreeRelPath(a.Domain, a.Tree, a.Path, false)
+}
+
+// ValidateTrashTreePathsArgs validates TrashTreePaths arguments.
+func ValidateTrashTreePathsArgs(a TrashTreePathsArgs) error {
+	if err := ValidateDomain(a.Domain); err != nil {
+		return err
+	}
+	t, err := normalizeIPCTree(a.Tree)
+	if err != nil {
+		return err
+	}
+	if !helper.TrashSupportsTree(t) {
+		return fmt.Errorf("tree %q does not support trash", t)
+	}
+	if len(a.Paths) == 0 {
+		return fmt.Errorf("paths is required")
+	}
+	if len(a.Paths) > helper.MaxTrashBatch {
+		return fmt.Errorf("too many paths (max %d)", helper.MaxTrashBatch)
+	}
+	for _, p := range a.Paths {
+		if err := validateTreeRelPath(a.Domain, t, p, false); err != nil {
+			return fmt.Errorf("%q: %w", p, err)
+		}
+	}
+	return nil
+}
+
+// ValidateListTrashArgs validates ListTrash / EmptyTrash arguments.
+func ValidateListTrashArgs(a ListTrashArgs) error {
+	return ValidateDomain(a.Domain)
+}
+
+// ValidateTrashIDsArgs validates RestoreTrash / PurgeTrash arguments.
+func ValidateTrashIDsArgs(a TrashIDsArgs) error {
+	if err := ValidateDomain(a.Domain); err != nil {
+		return err
+	}
+	if len(a.IDs) == 0 {
+		return fmt.Errorf("ids is required")
+	}
+	if len(a.IDs) > helper.MaxTrashBatch {
+		return fmt.Errorf("too many ids (max %d)", helper.MaxTrashBatch)
+	}
+	for _, id := range a.IDs {
+		if !helper.ValidTrashID(id) {
+			return fmt.Errorf("invalid trash id %q", id)
+		}
+	}
+	return nil
+}
+
+// ValidateZipTreePathsArgs validates ZipTreePaths arguments.
+func ValidateZipTreePathsArgs(a ZipTreePathsArgs) error {
+	if err := validateTreeRelPath(a.Domain, a.Tree, a.Dir, true); err != nil {
+		return fmt.Errorf("dir: %w", err)
+	}
+	if len(a.Names) == 0 {
+		return fmt.Errorf("names is required")
+	}
+	if len(a.Names) > helper.MaxZipNames {
+		return fmt.Errorf("too many names (max %d)", helper.MaxZipNames)
+	}
+	for _, n := range a.Names {
+		n = strings.TrimSpace(n)
+		if n == "" || n == "." || n == ".." || strings.ContainsAny(n, `/\`) || strings.Contains(n, "\x00") {
+			return fmt.Errorf("invalid name %q", n)
+		}
+	}
+	return nil
 }
 
 // ValidateReadPublicFileArgs validates ReadPublicFile arguments.

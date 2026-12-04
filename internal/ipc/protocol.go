@@ -20,6 +20,13 @@ const (
 	OpRenamePublic           = "RenamePublic"
 	OpCopyPublic             = "CopyPublic"
 	OpDeletePublicPath       = "DeletePublicPath"
+	OpTrashTreePaths         = "TrashTreePaths"
+	OpListTrash              = "ListTrash"
+	OpRestoreTrash           = "RestoreTrash"
+	OpPurgeTrash             = "PurgeTrash"
+	OpEmptyTrash             = "EmptyTrash"
+	OpExpireTrash            = "ExpireTrash"
+	OpZipTreePaths           = "ZipTreePaths"
 	OpReadPublicFile         = "ReadPublicFile"
 	OpExtractPublicArchive   = "ExtractPublicArchive"
 	OpDeployStaticZip        = "DeployStaticZip"
@@ -181,6 +188,33 @@ type DeletePublicPathArgs struct {
 	Tree      string `json:"tree,omitempty"`
 	Path      string `json:"path"`
 	Recursive bool   `json:"recursive"`
+}
+
+// TrashTreePathsArgs moves paths under an allowlisted tree into the site trash.
+type TrashTreePathsArgs struct {
+	Domain    string   `json:"domain"`
+	Tree      string   `json:"tree,omitempty"`
+	Paths     []string `json:"paths"`
+	Recursive bool     `json:"recursive"`
+}
+
+// ListTrashArgs lists (or empties) a site's trash.
+type ListTrashArgs struct {
+	Domain string `json:"domain"`
+}
+
+// TrashIDsArgs restores or purges trash items by id.
+type TrashIDsArgs struct {
+	Domain string   `json:"domain"`
+	IDs    []string `json:"ids"`
+}
+
+// ZipTreePathsArgs zips Names (direct children of Dir) into a staged archive.
+type ZipTreePathsArgs struct {
+	Domain string   `json:"domain"`
+	Tree   string   `json:"tree,omitempty"`
+	Dir    string   `json:"dir"`
+	Names  []string `json:"names"`
 }
 
 // ReadPublicFileArgs reads a file under an allowlisted tree (base64 in response Message JSON).
