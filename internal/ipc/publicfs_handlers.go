@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/weborpanel/webor/internal/helper"
 	"github.com/weborpanel/webor/internal/sites"
@@ -149,4 +150,107 @@ func makeExtractPublicArchive(ops *helper.Ops) HandlerFunc {
 		}
 		return Response{ID: req.ID, OK: true, Message: fmt.Sprintf("extracted into %s", dest)}
 	}
+}
+
+func makeTrashTreePaths(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args TrashTreePathsArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateTrashTreePathsArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		results, err := ops.TrashTreePaths(args.Domain, ipcTree(args.Tree), args.Paths, args.Recursive)
+		return jsonResponse(req, results, err)
+	}
+}
+
+func makeListTrash(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args ListTrashArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateListTrashArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		items, err := ops.ListTrash(args.Domain)
+		return jsonResponse(req, items, err)
+	}
+}
+
+func makeRestoreTrash(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args TrashIDsArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateTrashIDsArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		results, err := ops.RestoreTrash(args.Domain, args.IDs)
+		return jsonResponse(req, results, err)
+	}
+}
+
+func makePurgeTrash(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args TrashIDsArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateTrashIDsArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		results, err := ops.PurgeTrash(args.Domain, args.IDs)
+		return jsonResponse(req, results, err)
+	}
+}
+
+func makeEmptyTrash(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args ListTrashArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateListTrashArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		n, err := ops.EmptyTrash(args.Domain)
+		return jsonResponse(req, map[string]int{"removed": n}, err)
+	}
+}
+
+func makeExpireTrash(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		n, err := ops.ExpireTrash(time.Now())
+		return jsonResponse(req, map[string]int{"removed": n}, err)
+	}
+}
+
+func makeZipTreePaths(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args ZipTreePathsArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateZipTreePathsArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		res, err := ops.ZipTreePaths(args.Domain, ipcTree(args.Tree), args.Dir, args.Names, "")
+		return jsonResponse(req, res, err)
+	}
+}
+
+// jsonResponse wraps a handler result as a JSON Message, or an error response.
+func jsonResponse(req Request, v any, err error) Response {
+	if err != nil {
+		return Response{ID: req.ID, OK: false, Error: err.Error()}
+	}
+	raw, merr := json.Marshal(v)
+	if merr != nil {
+		return Response{ID: req.ID, OK: false, Error: merr.Error()}
+	}
+	return Response{ID: req.ID, OK: true, Message: string(raw)}
 }

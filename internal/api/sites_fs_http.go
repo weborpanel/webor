@@ -49,6 +49,7 @@ func (s *Server) mountFSRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/sites/{name}/fs/content", s.handleFSContentPut)
 	mux.HandleFunc("POST /api/sites/{name}/fs/upload", s.handleFSUpload)
 	mux.HandleFunc("POST /api/sites/{name}/fs/extract", s.handleFSExtract)
+	s.mountFSTrashRoutes(mux)
 }
 
 func (s *Server) requireSiteName(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -115,12 +116,42 @@ func (s *Server) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Query().Get("path")
-	recursive := r.URL.Query().Get("recursive") == "1" || r.URL.Query().Get("recursive") == "true"
+	if strings.TrimSpace(path) == "" {
+		s.writeErr(w, 400, "path is required")
+		return
+	}
+	q := r.URL.Query()
+	recursive := q.Get("recursive") == "1" || q.Get("recursive") == "true"
+	permanent := q.Get("permanent") == "1" || q.Get("permanent") == "true"
+	// Writable trees move to trash by default; permanent=1 (admin only) or the
+	// logs tree delete immediately.
+	if !permanent && helper.TrashSupportsTree(tree) {
+		results, err := s.trashPaths(name, tree, []string{path}, recursive)
+		if err != nil {
+			s.writeErr(w, 400, err.Error())
+			return
+		}
+		if len(results) != 1 || !results[0].OK {
+			msg := "delete failed"
+			if len(results) == 1 {
+				msg = results[0].Error
+			}
+			s.writeErr(w, 400, msg)
+			return
+		}
+		s.auditFS(r, "FSTrash", name, map[string]any{"tree": tree, "paths": []string{path}}, "ok 1/1")
+		s.writeJSON(w, 200, map[string]any{"ok": true, "tree": tree, "trashed": true, "id": results[0].ID})
+		return
+	}
+	if !s.deletePermanentlyAllowed(w, r, tree) {
+		return
+	}
 	if err := s.deleteTreePath(name, tree, path, recursive); err != nil {
 		s.writeErr(w, 400, err.Error())
 		return
 	}
-	s.writeJSON(w, 200, map[string]any{"ok": true, "tree": tree})
+	s.auditFS(r, "FSDeletePermanent", name, map[string]any{"tree": tree, "paths": []string{path}}, "ok 1/1")
+	s.writeJSON(w, 200, map[string]any{"ok": true, "tree": tree, "trashed": false})
 }
 
 func (s *Server) handleFSMkdir(w http.ResponseWriter, r *http.Request) {

@@ -427,6 +427,21 @@
 		<a class="wbr-btn" href={site.href('/files')}>Go to Files</a>
 	</EmptyState>
 {:else}
+	{#snippet spaFallbackToggle()}
+		<label class="toggle">
+			<input
+				type="checkbox"
+				checked={spaFallbackOn}
+				disabled={spaBusy || busy || loading}
+				onchange={(e) => void setSpaFallback(e.currentTarget.checked)}
+			/>
+			<span>
+				<strong>SPA fallback</strong>
+				<small>Unknown paths serve <code>index.html</code> so client routes like <code>/about</code> work.</small>
+			</span>
+		</label>
+	{/snippet}
+
 	<Card
 		title="Serving paths"
 		description={`Serving paths are for processes (at most ${MAX_BACKENDS} per site). Site root / already serves public/.`}
@@ -447,21 +462,6 @@
 			Each process path has a folder under <code>apis/</code>. Read <code>PORT</code> from the environment, or ship with
 			<code>kind: api</code> and the path’s <code>target</code>.
 		</p>
-
-		{#snippet spaFallbackToggle()}
-			<label class="toggle">
-				<input
-					type="checkbox"
-					checked={spaFallbackOn}
-					disabled={spaBusy || busy || loading}
-					onchange={(e) => void setSpaFallback(e.currentTarget.checked)}
-				/>
-				<span>
-					<strong>SPA fallback</strong>
-					<small>Unknown paths serve <code>index.html</code> so client routes like <code>/about</code> work.</small>
-				</span>
-			</label>
-		{/snippet}
 
 		{#if loadError}<p class="wbr-error">{loadError}</p>{/if}
 

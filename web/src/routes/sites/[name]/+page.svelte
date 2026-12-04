@@ -146,7 +146,7 @@
 				const c = cache.data.cache;
 				cacheAttached = !!(c ? (c.attached ?? c.username) : (cache.data.attached ?? cache.data.username));
 			}
-			if (routes?.ok) {
+			if (backends?.ok) {
 				backendCount = (backends.data.routes ?? []).length;
 			} else if (site.isApp) {
 				backendCount = 0;

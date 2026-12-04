@@ -6,11 +6,15 @@ type Ops struct {
 	CaddyAdminURL string
 	CaddyLastGood string
 	// Backup path overrides (tests / lab). Empty = production defaults.
-	BackupEnvPath       string
-	BackupStagingRoot   string
-	RestoreStagingRoot  string
-	ResticBin           string
-	SitesRootOverride   string // when set, sites.RootDir is not used; see backup tests
+	BackupEnvPath      string
+	BackupStagingRoot  string
+	RestoreStagingRoot string
+	ResticBin          string
+	SitesRootOverride  string // when set, sites.RootDir is not used; see backup tests
+	// UploadsRoot overrides /var/lib/webor/uploads (staged zips). Tests only.
+	UploadsRoot string
+	// TrashMaxBytes overrides the per-site trash cap (default 1 GiB).
+	TrashMaxBytes int64
 }
 
 // DefaultOps returns production defaults.
