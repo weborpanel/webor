@@ -166,6 +166,10 @@
 
 	async function enableIfNeeded() {
 		if (!jobId || !schedule.trim()) return true;
+		if (cron?.timer_active) {
+			toasts.success('Timer enabled');
+			return true;
+		}
 		busy = true;
 		try {
 			const r = await request(site.path(`/cron/${encodeURIComponent(jobId)}/enable`), {

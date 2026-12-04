@@ -22,8 +22,9 @@ const (
 )
 
 var (
-	domainRE   = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
-	unitNameRE = regexp.MustCompile(`^[A-Za-z0-9:_.@+-]+\.(service|socket|timer|path)$`)
+	domainRE     = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	unitNameRE   = regexp.MustCompile(`^[A-Za-z0-9:_.@+-]+\.(service|socket|timer|path)$`)
+	snapshotIDRE = regexp.MustCompile(`^[A-Fa-f0-9]{8,64}$`)
 )
 
 // ValidateDomain checks domain syntax for helper arguments.
@@ -1201,6 +1202,29 @@ func ValidateBackupRestoreArgs(a BackupRestoreArgs) error {
 	sd := strings.TrimSpace(a.StateDir)
 	if sd != "" && sd != "/var/lib/webor" && !strings.HasPrefix(sd, "/var/lib/webor/") {
 		return fmt.Errorf("invalid state_dir")
+	}
+	return nil
+}
+
+// ValidateBackupExportArgs validates BackupExport.
+func ValidateBackupExportArgs(a BackupExportArgs) error {
+	id := strings.TrimSpace(a.SnapshotID)
+	if id == "" {
+		return fmt.Errorf("snapshot_id is required")
+	}
+	if !snapshotIDRE.MatchString(id) {
+		return fmt.Errorf("invalid snapshot_id")
+	}
+	if !a.All && len(a.Sites) == 0 && !a.IncludePanel {
+		return fmt.Errorf("select at least one site or include_panel")
+	}
+	for _, s := range a.Sites {
+		if err := ValidateDomain(s); err != nil {
+			return fmt.Errorf("sites: %w", err)
+		}
+	}
+	if defaultBackupConfigPath(a.ConfigPath) == "" {
+		return fmt.Errorf("invalid config_path")
 	}
 	return nil
 }

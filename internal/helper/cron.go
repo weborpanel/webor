@@ -130,6 +130,7 @@ func (o *Ops) RemoveCronJob(domain, jobName string) error {
 	_ = o.SystemctlDisable(svc)
 	_ = os.Remove(filepath.Join("/etc/systemd/system", timer))
 	_ = os.Remove(filepath.Join("/etc/systemd/system", svc))
+	_ = os.Remove(filepath.Join("/var/lib/systemd/timers", "stamp-"+timer))
 	_ = o.SystemctlDaemonReload()
 	_ = o.SystemctlResetFailed(timer)
 	_ = o.SystemctlResetFailed(svc)

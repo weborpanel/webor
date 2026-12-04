@@ -1,7 +1,10 @@
 package helper_test
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,6 +84,7 @@ func TestBackupRunRestoreLocalRestic(t *testing.T) {
 		BackupEnvPath:      envFile,
 		BackupStagingRoot:  filepath.Join(tmp, "backup-staging"),
 		RestoreStagingRoot: filepath.Join(tmp, "restore-staging"),
+		BackupExportRoot:   filepath.Join(tmp, "exports"),
 		ResticBin:          bin,
 	}
 
@@ -107,10 +111,32 @@ func TestBackupRunRestoreLocalRestic(t *testing.T) {
 	if len(list.Snapshots) < 1 {
 		t.Fatal("expected snapshot")
 	}
+	snapID := list.Snapshots[0].ID
+	exp, err := ops.BackupExport(ctx, helper.BackupExportArgs{
+		SnapshotID: snapID,
+		All:        true,
+		ConfigPath: cfgPath,
+		OwnerUID:   os.Getuid(),
+		OwnerGID:   os.Getgid(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivePath, filename, err := ops.OpenBackupExport(exp.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filename == "" || exp.Bytes <= 0 {
+		t.Fatalf("export filename=%q bytes=%d", filename, exp.Bytes)
+	}
+	names := labTarNames(t, archivePath)
+	if !names["manifest.json"] || !names["srv/sites/lab.example.com/public/index.html"] {
+		t.Fatalf("archive names=%v", names)
+	}
+	ops.RemoveBackupExport(exp.Token)
 
 	// wipe site and restore
 	_ = os.RemoveAll(filepath.Join(sitesRoot, "lab.example.com"))
-	snapID := list.Snapshots[0].ID
 	if err := ops.BackupRestore(ctx, helper.BackupRestoreArgs{
 		SnapshotID:   snapID,
 		Sites:        []string{"lab.example.com"},
@@ -128,4 +154,31 @@ func TestBackupRunRestoreLocalRestic(t *testing.T) {
 		t.Fatalf("got %q", body)
 	}
 	_ = backup.SiteTreeRel("lab.example.com")
+}
+
+func labTarNames(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	names := map[string]bool{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[hdr.Name] = true
+	}
+	return names
 }

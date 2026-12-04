@@ -45,7 +45,6 @@ func RenderBackupUnits(cfg *config.Config) (unit, timer, bodyUnit, bodyTimer str
 	var tim strings.Builder
 	fmt.Fprintf(&tim, "[Unit]\n")
 	fmt.Fprintf(&tim, "Description=Webor backup timer\n")
-	fmt.Fprintf(&tim, "Requires=%s\n", BackupServiceUnit)
 	fmt.Fprintf(&tim, "\n[Timer]\n")
 	for _, cal := range cals {
 		fmt.Fprintf(&tim, "OnCalendar=%s\n", cal)

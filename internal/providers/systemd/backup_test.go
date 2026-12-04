@@ -33,6 +33,9 @@ func TestRenderBackupUnits(t *testing.T) {
 	if !strings.Contains(bodyT, "OnCalendar=") {
 		t.Fatalf("%s", bodyT)
 	}
+	if strings.Contains(bodyT, "Requires=") {
+		t.Fatalf("backup timer must not have Requires=:\n%s", bodyT)
+	}
 
 	cfg.Panel.Timezone = "Asia/Kolkata"
 	_, _, _, bodyTZ, err := systemd.RenderBackupUnits(cfg)

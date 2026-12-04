@@ -93,6 +93,7 @@ const (
 	OpBackupList             = "BackupList"
 	OpBackupForget           = "BackupForget"
 	OpBackupRestore          = "BackupRestore"
+	OpBackupExport           = "BackupExport"
 	OpBackupStatus           = "BackupStatus"
 	OpEnsureBackupSchedule   = "EnsureBackupSchedule"
 	OpEnsureNodeRuntime      = "EnsureNodeRuntime"
@@ -672,6 +673,16 @@ type BackupRestoreArgs struct {
 	Sites        []string `json:"sites"`
 	IncludePanel bool     `json:"include_panel,omitempty"`
 	ApprovalID   string   `json:"approval_id"`
+}
+
+// BackupExportArgs packs a snapshot (or a site selection) as a tar.gz for download.
+// Not approval-gated: it does not change the live VPS. Owner is taken from the IPC peer.
+type BackupExportArgs struct {
+	ConfigPath   string   `json:"config_path,omitempty"`
+	SnapshotID   string   `json:"snapshot_id"`
+	Sites        []string `json:"sites,omitempty"`
+	IncludePanel bool     `json:"include_panel,omitempty"`
+	All          bool     `json:"all,omitempty"`
 }
 
 // BackupStatusArgs reports restic/credentials readiness.

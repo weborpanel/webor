@@ -9,6 +9,7 @@ type Ops struct {
 	BackupEnvPath      string
 	BackupStagingRoot  string
 	RestoreStagingRoot string
+	BackupExportRoot   string // staged tar.gz downloads; empty = /var/lib/webor/backup-exports
 	ResticBin          string
 	SitesRootOverride  string // when set, sites.RootDir is not used; see backup tests
 	// UploadsRoot overrides /var/lib/webor/uploads (staged zips). Tests only.

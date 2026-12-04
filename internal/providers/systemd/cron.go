@@ -109,7 +109,6 @@ func RenderCronUnitsWithNode(site config.Site, job config.CronJob, nodeBinOverri
 	var tim strings.Builder
 	fmt.Fprintf(&tim, "[Unit]\n")
 	fmt.Fprintf(&tim, "Description=Webor cron timer %s (%s)\n", job.Name, site.Name)
-	fmt.Fprintf(&tim, "Requires=%s\n", svcName)
 	fmt.Fprintf(&tim, "\n[Timer]\n")
 	for _, cal := range cals {
 		fmt.Fprintf(&tim, "OnCalendar=%s\n", cal)
