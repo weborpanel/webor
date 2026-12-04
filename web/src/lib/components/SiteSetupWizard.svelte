@@ -33,7 +33,7 @@
 	}
 
 	async function createStub(prefix: string) {
-		const r = await request<{ route?: { id?: string } }>(site.path('/routes'), {
+		const r = await request<{ route?: { name?: string } }>(site.path('/routes'), {
 			method: 'POST',
 			json: {
 				path: prefix, handler: 'app',
