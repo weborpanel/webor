@@ -18,4 +18,7 @@ func TestRenderLogrotateUnits(t *testing.T) {
 	if !strings.Contains(bodyT, "OnCalendar=hourly") {
 		t.Fatalf("%s", bodyT)
 	}
+	if strings.Contains(bodyT, "Requires=") {
+		t.Fatalf("logrotate timer must not have Requires=:\n%s", bodyT)
+	}
 }

@@ -27,7 +27,6 @@ func RenderLogrotateUnits() (unit, timer, bodyUnit, bodyTimer string) {
 	var tim strings.Builder
 	fmt.Fprintf(&tim, "[Unit]\n")
 	fmt.Fprintf(&tim, "Description=Webor log rotation timer\n")
-	fmt.Fprintf(&tim, "Requires=%s\n", LogrotateServiceUnit)
 	fmt.Fprintf(&tim, "\n[Timer]\n")
 	fmt.Fprintf(&tim, "OnCalendar=hourly\n")
 	fmt.Fprintf(&tim, "Persistent=true\n")

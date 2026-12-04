@@ -51,6 +51,9 @@ func TestRenderCronUnits(t *testing.T) {
 			t.Fatalf("timer missing %q:\n%s", want, units.Timer)
 		}
 	}
+	if strings.Contains(units.Timer, "Requires=") {
+		t.Fatalf("timer must not have Requires= (causes immediate run on timer start):\n%s", units.Timer)
+	}
 }
 
 func TestRenderCronUnitsOneshotOnly(t *testing.T) {
