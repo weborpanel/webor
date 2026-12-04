@@ -107,6 +107,7 @@ func Handlers(ops *helper.Ops, store *auth.Store, log *audit.Logger) map[string]
 		OpBackupList:             makeBackupList(ops),
 		OpBackupForget:           makeBackupForget(ops, store, log),
 		OpBackupRestore:          makeBackupRestore(ops, store, log),
+		OpBackupExport:           makeBackupExport(ops),
 		OpBackupStatus:           makeBackupStatus(ops),
 		OpEnsureBackupSchedule:   makeEnsureBackupSchedule(ops),
 		OpEnsureNodeRuntime:      makeEnsureNodeRuntime(ops),

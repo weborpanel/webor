@@ -59,9 +59,19 @@
 	let secretKey = $state('');
 	let resticPassword = $state('');
 
+	type StorageProvider = 's3' | 'r2' | 'other';
+	let provider = $state<StorageProvider>('s3');
+	let providerTouched = $state(false);
+	let savedEndpoint = $state('');
+	let savedRegion = $state('');
+	let savedProvider = $state<StorageProvider>('s3');
+	let moreOpen = $state(false);
+
 	let selectedSnap = $state('');
 	let selectedSites = $state.raw<string[]>([]);
+	let manualSites = $state('');
 	let includePanel = $state(false);
+	let downloading = $state<'' | 'selected' | 'all'>('');
 
 	type ApprAction =
 		| { kind: 'configure' }
@@ -71,11 +81,12 @@
 		operationFor: (a) => (a.kind === 'configure' ? 'BackupConfigure' : 'BackupRestore'),
 		argsFor: (op, a) => {
 			if (op === 'BackupConfigure' || a?.kind === 'configure') {
+				const storage = storagePayload();
 				return {
-					endpoint: endpoint.trim(),
-					region: region.trim(),
-					bucket: bucket.trim(),
-					path: prefix.trim()
+					endpoint: storage.endpoint,
+					region: storage.region,
+					bucket: storage.bucket,
+					prefix: storage.prefix
 				};
 			}
 			if (a?.kind === 'restore') {
@@ -100,6 +111,14 @@
 	});
 
 	let showForm = $derived(!settings?.configured || editing);
+	let canDownloadSelected = $derived(listedSites().length > 0 || includePanel);
+
+	function inferProvider(raw: string): StorageProvider {
+		const ep = raw.toLowerCase();
+		if (ep.includes('r2.cloudflarestorage.com')) return 'r2';
+		if (ep.includes('amazonaws.com') || !ep) return 's3';
+		return 'other';
+	}
 
 	function syncForm(s: BackupSettings) {
 		endpoint = s.s3?.endpoint || 'https://s3.amazonaws.com';
@@ -110,6 +129,51 @@
 		keepDaily = s.retention?.keep_daily ?? 7;
 		keepWeekly = s.retention?.keep_weekly ?? 4;
 		includeLogs = !!s.include_logs;
+		provider = inferProvider(s.s3?.endpoint || '');
+		savedEndpoint = endpoint;
+		savedRegion = region;
+		savedProvider = provider;
+		providerTouched = false;
+		moreOpen = !!(
+			prefix.trim() ||
+			includeLogs ||
+			keepDaily !== 7 ||
+			keepWeekly !== 4
+		);
+	}
+
+	function resolvedEndpoint(): string {
+		if (provider === 's3') {
+			const reg = region.trim();
+			if (!providerTouched && reg === savedRegion.trim() && savedEndpoint.trim()) {
+				return savedEndpoint.trim();
+			}
+			return reg ? `https://s3.${reg}.amazonaws.com` : '';
+		}
+		return endpoint.trim();
+	}
+
+	function resolvedRegion(): string {
+		if (provider === 'r2') {
+			if (!providerTouched && savedProvider === 'r2' && savedRegion.trim()) return savedRegion.trim();
+			return 'auto';
+		}
+		return region.trim();
+	}
+
+	function storagePayload() {
+		return {
+			endpoint: resolvedEndpoint(),
+			region: resolvedRegion(),
+			bucket: bucket.trim(),
+			prefix: prefix.trim()
+		};
+	}
+
+	function onProviderChange(event: Event) {
+		const next = (event.currentTarget as HTMLSelectElement).value;
+		providerTouched = true;
+		if (next === 'r2' && endpoint.toLowerCase().includes('amazonaws.com')) endpoint = '';
 	}
 
 	async function loadSnapshots() {
@@ -172,15 +236,24 @@
 			toasts.error('Enter a valid 5-field cron schedule');
 			return;
 		}
+		if (provider === 's3' && !region.trim()) {
+			toasts.error('Enter an AWS region');
+			return;
+		}
+		const storage = storagePayload();
+		if (!storage.endpoint) {
+			toasts.error('Enter an S3 endpoint');
+			return;
+		}
 		saving = true;
 		try {
 			const r = await request('/api/backup', {
 				method: 'PUT',
 				json: {
-					endpoint: endpoint.trim(),
-					region: region.trim(),
-					bucket: bucket.trim(),
-					path: prefix.trim(),
+					endpoint: storage.endpoint,
+					region: storage.region,
+					bucket: storage.bucket,
+					prefix: storage.prefix,
 					schedule: trimmedSchedule,
 					keep_daily: keepDaily,
 					keep_weekly: keepWeekly,
@@ -230,6 +303,21 @@
 		}
 	}
 
+	function listedSites(): string[] {
+		if (activeSites.length) return selectedSites;
+		const out: string[] = [];
+		for (const part of manualSites.split(/[\s,]+/)) {
+			const name = part.trim().toLowerCase();
+			if (!name || out.includes(name)) continue;
+			out.push(name);
+		}
+		return out;
+	}
+
+	function selectAllSites() {
+		selectedSites = activeSites.map((site) => site.name);
+	}
+
 	function toggleSite(name: string) {
 		if (selectedSites.includes(name)) {
 			selectedSites = selectedSites.filter((s) => s !== name);
@@ -243,14 +331,15 @@
 			toasts.error('Choose a snapshot');
 			return;
 		}
-		if (!selectedSites.length && !includePanel) {
+		const sites = listedSites();
+		if (!sites.length && !includePanel) {
 			toasts.error('Select at least one site or panel state');
 			return;
 		}
 		const action: ApprAction = {
 			kind: 'restore',
 			snapshot_id: selectedSnap,
-			sites: selectedSites,
+			sites,
 			include_panel: includePanel
 		};
 		await doRestore(undefined, action);
@@ -286,12 +375,45 @@
 		}
 	}
 
+	async function downloadArchive(all: boolean) {
+		if (!selectedSnap || downloading) return;
+		const sites = all ? [] : listedSites();
+		if (!all && !sites.length && !includePanel) {
+			toasts.error('Select at least one site or panel state');
+			return;
+		}
+		downloading = all ? 'all' : 'selected';
+		try {
+			const r = await request<{ token?: string; filename?: string }>('/api/backup/download', {
+				method: 'POST',
+				json: {
+					snapshot_id: selectedSnap,
+					sites,
+					include_panel: all ? false : includePanel,
+					all
+				}
+			});
+			if (!r.ok || !r.data.token) {
+				toasts.error(r.data.error || 'Could not prepare archive');
+				return;
+			}
+			window.location.assign(`/api/backup/download/${encodeURIComponent(r.data.token)}`);
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			downloading = '';
+		}
+	}
+
 	onMount(() => {
 		void load();
 	});
 </script>
 
-<PageHeader title="Backups" subtitle="Full-system restic snapshots to your S3-compatible bucket. Restore picks sites." />
+<PageHeader
+	title="Backups"
+	subtitle="Full-system restic snapshots to your S3-compatible bucket. Download a snapshot or restore selected sites."
+/>
 
 {#if approval.active}
 	<ApprovalBanner flow={approval} />
@@ -300,7 +422,7 @@
 {#if loading && !settings}
 	<Skeleton lines={6} />
 {:else}
-	<div class="layout" class:refreshing={loading && !!settings} aria-busy={loading}>
+	<div class={['layout', { refreshing: loading && !!settings }]} aria-busy={loading}>
 		{#if loading && settings}
 			<p class="refresh" role="status">Refreshing…</p>
 		{/if}
@@ -330,41 +452,74 @@
 					}}
 				>
 					<label class="wbr-field">
-						<span>Endpoint</span>
-						<input bind:value={endpoint} placeholder="https://s3.amazonaws.com" spellcheck="false" />
+						<span>Provider</span>
+						<select bind:value={provider} onchange={onProviderChange}>
+							<option value="s3">Amazon S3</option>
+							<option value="r2">Cloudflare R2</option>
+							<option value="other">Other S3-compatible</option>
+						</select>
 					</label>
-					<label class="wbr-field">
-						<span>Region</span>
-						<input bind:value={region} placeholder="ap-south-1" spellcheck="false" />
-					</label>
+					{#if provider === 's3'}
+						<label class="wbr-field">
+							<span>Region</span>
+							<input bind:value={region} placeholder="ap-south-1" required spellcheck="false" />
+							<span class="hint">Repository URL is https://s3.{region.trim() || 'region'}.amazonaws.com</span>
+						</label>
+					{:else}
+						<label class="wbr-field">
+							<span>Endpoint</span>
+							<input
+								bind:value={endpoint}
+								required
+								placeholder={provider === 'r2'
+									? 'https://ACCOUNT.r2.cloudflarestorage.com'
+									: 'https://s3.example.com'}
+								spellcheck="false"
+							/>
+							{#if provider === 'r2'}
+								<span class="hint">Account endpoint from the R2 dashboard. Region is stored as auto.</span>
+							{/if}
+						</label>
+						{#if provider === 'other'}
+							<label class="wbr-field">
+								<span>Region</span>
+								<input bind:value={region} placeholder="us-east-1" spellcheck="false" />
+							</label>
+						{/if}
+					{/if}
 					<label class="wbr-field">
 						<span>Bucket</span>
 						<input bind:value={bucket} required spellcheck="false" />
 					</label>
-					<label class="wbr-field">
-						<span>Prefix (optional)</span>
-						<input bind:value={prefix} placeholder="prod/vps-1" spellcheck="false" />
-					</label>
 
 					<ScheduleField bind:value={schedule} timezone={timezone} />
 
-					<div class="row">
-						<label class="wbr-field">
-							<span>Keep daily</span>
-							<input type="number" min="1" bind:value={keepDaily} />
-						</label>
-						<label class="wbr-field">
-							<span>Keep weekly</span>
-							<input type="number" min="1" bind:value={keepWeekly} />
-						</label>
-					</div>
-					<label class="toggle-field">
-						<input type="checkbox" bind:checked={includeLogs} />
-						<span>
-							Include log files in backups
-							<small class="hint">Site logs under each site’s logs/ plus /var/log/webor. Off by default to keep snapshots smaller.</small>
-						</span>
-					</label>
+					<details class="more" bind:open={moreOpen}>
+						<summary>More options</summary>
+						<div class="more-body">
+							<label class="wbr-field">
+								<span>Prefix (optional)</span>
+								<input bind:value={prefix} placeholder="prod/vps-1" spellcheck="false" />
+							</label>
+							<div class="row">
+								<label class="wbr-field">
+									<span>Keep daily</span>
+									<input type="number" min="1" bind:value={keepDaily} />
+								</label>
+								<label class="wbr-field">
+									<span>Keep weekly</span>
+									<input type="number" min="1" bind:value={keepWeekly} />
+								</label>
+							</div>
+							<label class="toggle-field">
+								<input type="checkbox" bind:checked={includeLogs} />
+								<span>
+									Include log files in backups
+									<small class="hint">Site logs under each site’s logs/ plus /var/log/webor. Off by default to keep snapshots smaller.</small>
+								</span>
+							</label>
+						</div>
+					</details>
 					<label class="wbr-field">
 						<span>Access key</span>
 						<input bind:value={accessKey} autocomplete="off" spellcheck="false" />
@@ -492,6 +647,7 @@
 							bind:value={selectedSnap}
 							onchange={() => {
 								selectedSites = [];
+								manualSites = '';
 							}}
 						>
 							<option value="">Choose…</option>
@@ -506,6 +662,12 @@
 						</select>
 					</label>
 					{#if activeSites.length}
+						<div class="site-tools">
+							<button class="wbr-btn wbr-btn-ghost sm" type="button" onclick={selectAllSites}>Select all</button>
+							<button class="wbr-btn wbr-btn-ghost sm" type="button" onclick={() => (selectedSites = [])}>
+								Clear
+							</button>
+						</div>
 						<div class="sites">
 							{#each activeSites as site (site.name)}
 								<label class="check">
@@ -519,16 +681,43 @@
 							{/each}
 						</div>
 					{:else if selectedSnap}
-						<p class="hint">Manifest sites unavailable — enter restores still work if you know names.</p>
+						<label class="wbr-field">
+							<span>Site names</span>
+							<textarea
+								bind:value={manualSites}
+								rows="3"
+								placeholder="one site per line, or comma-separated"
+								spellcheck="false"
+							></textarea>
+						</label>
+						<p class="hint">This snapshot has no site list. Enter the site names to restore or download.</p>
 					{/if}
 					<label class="check">
 						<input type="checkbox" bind:checked={includePanel} />
 						<span>Include panel state (SQLite)</span>
 					</label>
-					<button class="wbr-btn" type="button" disabled={restoring || !selectedSnap} onclick={startRestore}>
-						<Icon name="download" size={15} />
-						{restoring ? 'Restoring…' : 'Restore selected'}
-					</button>
+					<div class="form-actions">
+						<button class="wbr-btn" type="button" disabled={restoring || downloading !== '' || !selectedSnap} onclick={startRestore}>
+							<Icon name="download" size={15} />
+							{restoring ? 'Restoring…' : 'Restore selected'}
+						</button>
+						<button
+							class="wbr-btn wbr-btn-ghost"
+							type="button"
+							disabled={downloading !== '' || restoring || !selectedSnap || !canDownloadSelected}
+							onclick={() => downloadArchive(false)}
+						>
+							{downloading === 'selected' ? 'Preparing archive…' : 'Download selected'}
+						</button>
+						<button
+							class="wbr-btn wbr-btn-ghost"
+							type="button"
+							disabled={downloading !== '' || restoring || !selectedSnap}
+							onclick={() => downloadArchive(true)}
+						>
+							{downloading === 'all' ? 'Preparing archive…' : 'Download snapshot'}
+						</button>
+					</div>
 				{/if}
 			</Card>
 		</div>
@@ -596,6 +785,32 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;
+	}
+	.more {
+		border: 1px solid var(--border, #e5e7eb);
+		border-radius: var(--radius);
+		padding: 0.65rem 0.75rem;
+	}
+	.more summary {
+		cursor: pointer;
+		font-weight: 600;
+		font-size: 0.9rem;
+	}
+	.more-body {
+		display: grid;
+		gap: 0.75rem;
+		margin-top: 0.75rem;
+	}
+	.site-tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		margin-top: 0.35rem;
+	}
+	textarea {
+		width: 100%;
+		resize: vertical;
+		font: inherit;
 	}
 	.row {
 		display: grid;

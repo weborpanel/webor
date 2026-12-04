@@ -3,6 +3,9 @@ package ipc
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/user"
+	"strconv"
 	"strings"
 	"time"
 
@@ -174,6 +177,52 @@ func makeBackupRestore(ops *helper.Ops, store *auth.Store, log *audit.Logger) Ha
 		_ = log.Append(actor, OpBackupRestore, bound, "ok")
 		return Response{ID: req.ID, OK: true, Message: "restore ok"}
 	}
+}
+
+func makeBackupExport(ops *helper.Ops) HandlerFunc {
+	return func(req Request, peer PeerCred) Response {
+		var args BackupExportArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateBackupExportArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		uid, gid := backupExportOwner(peer)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		res, err := ops.BackupExport(ctx, helper.BackupExportArgs{
+			SnapshotID:   args.SnapshotID,
+			Sites:        args.Sites,
+			IncludePanel: args.IncludePanel,
+			All:          args.All,
+			ConfigPath:   backupCfgPath(args.ConfigPath),
+			OwnerUID:     uid,
+			OwnerGID:     gid,
+		})
+		if err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		raw, _ := json.Marshal(res)
+		return Response{ID: req.ID, OK: true, Message: string(raw)}
+	}
+}
+
+// backupExportOwner is the panel user that must be able to read the archive.
+// A non-root IPC peer owns the file. A root peer (the wbr CLI) falls back to
+// the webor account so the panel process can still open it.
+func backupExportOwner(peer PeerCred) (int, int) {
+	if peer.UID != 0 {
+		return int(peer.UID), int(peer.GID)
+	}
+	if u, err := user.Lookup("webor"); err == nil {
+		uid, uerr := strconv.Atoi(u.Uid)
+		gid, gerr := strconv.Atoi(u.Gid)
+		if uerr == nil && gerr == nil && uid > 0 {
+			return uid, gid
+		}
+	}
+	return os.Getuid(), os.Getgid()
 }
 
 func makeBackupStatus(ops *helper.Ops) HandlerFunc {

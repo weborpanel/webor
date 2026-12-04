@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -21,6 +23,8 @@ func (s *Server) MountBackup(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/backup/run", s.handleBackupRun)
 	mux.HandleFunc("GET /api/backup/snapshots", s.handleBackupSnapshots)
 	mux.HandleFunc("POST /api/backup/restore", s.handleBackupRestore)
+	mux.HandleFunc("POST /api/backup/download", s.handleBackupDownload)
+	mux.HandleFunc("GET /api/backup/download/{token}", s.handleBackupDownloadGet)
 	mux.HandleFunc("POST /api/backup/forget", s.handleBackupForget)
 }
 
@@ -312,6 +316,100 @@ func (s *Server) reconcileAfterBackupRestore() string {
 		warnings = append(warnings, "caddy: "+err.Error())
 	}
 	return strings.Join(warnings, "; ")
+}
+
+func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	var body struct {
+		SnapshotID   string   `json:"snapshot_id"`
+		Sites        []string `json:"sites"`
+		IncludePanel bool     `json:"include_panel"`
+		All          bool     `json:"all"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
+		s.writeErr(w, 400, "invalid json")
+		return
+	}
+	args := ipc.BackupExportArgs{
+		ConfigPath:   s.configPath(),
+		SnapshotID:   body.SnapshotID,
+		Sites:        body.Sites,
+		IncludePanel: body.IncludePanel,
+		All:          body.All,
+	}
+	if err := ipc.ValidateBackupExportArgs(args); err != nil {
+		s.writeErr(w, 400, err.Error())
+		return
+	}
+	var res helper.BackupExportResult
+	if s.HelperSocket != "" {
+		raw, _ := json.Marshal(args)
+		resp, err := ipc.CallTimeout(s.HelperSocket, ipc.Request{
+			ID: "panel", Operation: ipc.OpBackupExport, Args: raw,
+		}, 35*time.Minute)
+		if err != nil {
+			s.writeErr(w, 502, err.Error())
+			return
+		}
+		if !resp.OK {
+			s.writeErr(w, 400, resp.Error)
+			return
+		}
+		if err := json.Unmarshal([]byte(resp.Message), &res); err != nil {
+			s.writeErr(w, 502, "export response")
+			return
+		}
+	} else {
+		out, err := s.ops().BackupExport(r.Context(), helper.BackupExportArgs{
+			SnapshotID:   body.SnapshotID,
+			Sites:        body.Sites,
+			IncludePanel: body.IncludePanel,
+			All:          body.All,
+			ConfigPath:   s.configPath(),
+			OwnerUID:     os.Getuid(),
+			OwnerGID:     os.Getgid(),
+		})
+		if err != nil {
+			s.writeErr(w, 400, err.Error())
+			return
+		}
+		res = *out
+	}
+	s.writeJSON(w, 200, map[string]any{
+		"ok": true, "token": res.Token, "filename": res.Filename, "bytes": res.Bytes,
+	})
+}
+
+func (s *Server) handleBackupDownloadGet(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	token := r.PathValue("token")
+	path, filename, err := s.ops().OpenBackupExport(token)
+	if err != nil {
+		s.writeErr(w, 404, "download expired or not found")
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		s.writeErr(w, 404, "download expired or not found")
+		return
+	}
+	defer func() {
+		_ = f.Close()
+		s.ops().RemoveBackupExport(token)
+	}()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		s.writeErr(w, 404, "download expired or not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, filename, st.ModTime(), f)
 }
 
 func (s *Server) handleBackupForget(w http.ResponseWriter, r *http.Request) {
