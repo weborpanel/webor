@@ -91,6 +91,7 @@ const (
 	OpBackupConfigure        = "BackupConfigure"
 	OpBackupRun              = "BackupRun"
 	OpBackupList             = "BackupList"
+	OpBackupSnapshotSites    = "BackupSnapshotSites"
 	OpBackupForget           = "BackupForget"
 	OpBackupRestore          = "BackupRestore"
 	OpBackupExport           = "BackupExport"
@@ -657,6 +658,12 @@ type BackupRunArgs struct {
 // BackupListArgs lists snapshots.
 type BackupListArgs struct {
 	ConfigPath string `json:"config_path,omitempty"`
+}
+
+// BackupSnapshotSitesArgs loads sites for one snapshot (manifest).
+type BackupSnapshotSitesArgs struct {
+	ConfigPath string `json:"config_path,omitempty"`
+	SnapshotID string `json:"snapshot_id"`
 }
 
 // BackupForgetArgs runs retention prune (approval-gated).

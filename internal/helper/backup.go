@@ -237,7 +237,7 @@ func (o *Ops) BackupRun(ctx context.Context, cfgPath string) (*BackupRunResult, 
 		return nil, err
 	}
 
-	snapID, err := client.Backup(ctx, staging, []string{"webor", "hostname=" + host})
+	snapID, err := client.Backup(ctx, staging, backup.SnapshotTags(host, man.Sites))
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,9 @@ func (o *Ops) BackupRun(ctx context.Context, cfgPath string) (*BackupRunResult, 
 	return &BackupRunResult{SnapshotID: snapID, Sites: len(cfg.Sites)}, nil
 }
 
-// BackupList returns restic snapshots (manifest sites filled when dumpable).
+// BackupList returns restic snapshots. Site names come from site=* tags when
+// present (no per-snapshot S3 restore). Older snapshots leave Sites empty;
+// the panel loads them via BackupSnapshotSites on select.
 func (o *Ops) BackupList(ctx context.Context, cfgPath string) (*BackupListResult, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -268,14 +270,32 @@ func (o *Ops) BackupList(ctx context.Context, cfgPath string) (*BackupListResult
 			ShortID:  s.ShortID,
 			Time:     s.Time,
 			Hostname: s.Hostname,
-		}
-		// Best-effort: restore only manifest for site list (skip on failure).
-		if sites := o.snapshotManifestSites(ctx, client, s.ID); sites != nil {
-			view.Sites = sites
+			Sites:    backup.SitesFromSnapshotTags(s.Tags),
 		}
 		out.Snapshots = append(out.Snapshots, view)
 	}
 	return out, nil
+}
+
+// BackupSnapshotSites loads the site list for one snapshot (manifest dump).
+func (o *Ops) BackupSnapshotSites(ctx context.Context, cfgPath, snapID string) ([]backup.ManifestSite, error) {
+	snapID = strings.TrimSpace(snapID)
+	if snapID == "" {
+		return nil, fmt.Errorf("snapshot_id is required")
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	client, err := o.resticClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	sites := o.snapshotManifestSites(ctx, client, snapID)
+	if sites == nil {
+		return []backup.ManifestSite{}, nil
+	}
+	return sites, nil
 }
 
 func (o *Ops) snapshotManifestSites(ctx context.Context, client *restic.Client, snapID string) []backup.ManifestSite {

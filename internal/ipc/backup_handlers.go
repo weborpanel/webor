@@ -101,13 +101,33 @@ func makeBackupList(ops *helper.Ops) HandlerFunc {
 		if err := ValidateBackupListArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		res, err := ops.BackupList(ctx, backupCfgPath(args.ConfigPath))
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
 		raw, _ := json.Marshal(res)
+		return Response{ID: req.ID, OK: true, Message: string(raw)}
+	}
+}
+
+func makeBackupSnapshotSites(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args BackupSnapshotSitesArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateBackupSnapshotSitesArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		sites, err := ops.BackupSnapshotSites(ctx, backupCfgPath(args.ConfigPath), args.SnapshotID)
+		if err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		raw, _ := json.Marshal(map[string]any{"sites": sites})
 		return Response{ID: req.ID, OK: true, Message: string(raw)}
 	}
 }

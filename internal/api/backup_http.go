@@ -22,6 +22,7 @@ func (s *Server) MountBackup(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/backup", s.handleBackupPut)
 	mux.HandleFunc("POST /api/backup/run", s.handleBackupRun)
 	mux.HandleFunc("GET /api/backup/snapshots", s.handleBackupSnapshots)
+	mux.HandleFunc("GET /api/backup/snapshots/{id}", s.handleBackupSnapshotSites)
 	mux.HandleFunc("POST /api/backup/restore", s.handleBackupRestore)
 	mux.HandleFunc("POST /api/backup/download", s.handleBackupDownload)
 	mux.HandleFunc("GET /api/backup/download/{token}", s.handleBackupDownloadGet)
@@ -206,6 +207,35 @@ func (s *Server) handleBackupSnapshots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, 200, map[string]any{"ok": true, "snapshots": []any{}})
+}
+
+func (s *Server) handleBackupSnapshotSites(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	raw, _ := json.Marshal(ipc.BackupSnapshotSitesArgs{ConfigPath: s.configPath(), SnapshotID: id})
+	if s.HelperSocket != "" {
+		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpBackupSnapshotSites, Args: raw})
+		if err != nil {
+			s.writeErr(w, 502, err.Error())
+			return
+		}
+		if !resp.OK {
+			s.writeErr(w, 400, resp.Error)
+			return
+		}
+		var res struct {
+			Sites []any `json:"sites"`
+		}
+		_ = json.Unmarshal([]byte(resp.Message), &res)
+		if res.Sites == nil {
+			res.Sites = []any{}
+		}
+		s.writeJSON(w, 200, map[string]any{"ok": true, "sites": res.Sites})
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"ok": true, "sites": []any{}})
 }
 
 func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {

@@ -1172,6 +1172,18 @@ func ValidateBackupListArgs(a BackupListArgs) error {
 	return ValidateBackupRunArgs(BackupRunArgs{ConfigPath: a.ConfigPath})
 }
 
+// ValidateBackupSnapshotSitesArgs validates BackupSnapshotSites.
+func ValidateBackupSnapshotSitesArgs(a BackupSnapshotSitesArgs) error {
+	id := strings.TrimSpace(a.SnapshotID)
+	if id == "" {
+		return fmt.Errorf("snapshot_id is required")
+	}
+	if !snapshotIDRE.MatchString(id) {
+		return fmt.Errorf("invalid snapshot_id")
+	}
+	return ValidateBackupRunArgs(BackupRunArgs{ConfigPath: a.ConfigPath})
+}
+
 // ValidateBackupForgetArgs validates BackupForget.
 func ValidateBackupForgetArgs(a BackupForgetArgs) error {
 	if strings.TrimSpace(a.ApprovalID) == "" {

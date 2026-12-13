@@ -39,6 +39,46 @@ type ManifestDatabase struct {
 	Engine string `json:"engine"`
 }
 
+// SiteTagPrefix marks per-site restic tags (site=example.com) so the panel can
+// list snapshot sites without dumping manifest.json.
+const SiteTagPrefix = "site="
+
+// SitesFromSnapshotTags returns name-only site rows from restic tags.
+func SitesFromSnapshotTags(tags []string) []ManifestSite {
+	var out []ManifestSite
+	seen := map[string]struct{}{}
+	for _, t := range tags {
+		name, ok := strings.CutPrefix(strings.TrimSpace(t), SiteTagPrefix)
+		name = strings.ToLower(strings.TrimSpace(name))
+		if !ok || name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, ManifestSite{Name: name})
+	}
+	return out
+}
+
+// SnapshotTags builds restic tags for a backup (webor, hostname, per-site).
+func SnapshotTags(hostname string, sites []ManifestSite) []string {
+	tags := []string{"webor"}
+	host := strings.TrimSpace(hostname)
+	if host != "" {
+		tags = append(tags, "hostname="+host)
+	}
+	for _, s := range sites {
+		name := strings.ToLower(strings.TrimSpace(s.Name))
+		if name == "" {
+			continue
+		}
+		tags = append(tags, SiteTagPrefix+name)
+	}
+	return tags
+}
+
 // BuildManifest creates a manifest from desired-state config.
 func BuildManifest(cfg *config.Config, hostname, weborVersion string) Manifest {
 	m := Manifest{

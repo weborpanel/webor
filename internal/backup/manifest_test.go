@@ -7,6 +7,37 @@ import (
 	"github.com/weborpanel/webor/internal/config"
 )
 
+func TestSitesFromSnapshotTags(t *testing.T) {
+	got := backup.SitesFromSnapshotTags([]string{
+		"webor",
+		"hostname=tbts.in",
+		"site=tbts.in",
+		"site=fakerequest.com",
+		"site=tbts.in",
+		"site=",
+		"other",
+	})
+	if len(got) != 2 || got[0].Name != "tbts.in" || got[1].Name != "fakerequest.com" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestSnapshotTags(t *testing.T) {
+	tags := backup.SnapshotTags("tbts.in", []backup.ManifestSite{
+		{Name: "tbts.in"},
+		{Name: "fakerequest.com"},
+	})
+	want := []string{"webor", "hostname=tbts.in", "site=tbts.in", "site=fakerequest.com"}
+	if len(tags) != len(want) {
+		t.Fatalf("%v", tags)
+	}
+	for i := range want {
+		if tags[i] != want[i] {
+			t.Fatalf("%v", tags)
+		}
+	}
+}
+
 func TestBuildManifest(t *testing.T) {
 	cfg := &config.Config{
 		Version: 1,

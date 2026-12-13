@@ -31,6 +31,21 @@ func TestValidateBackupRestoreArgs(t *testing.T) {
 	}
 }
 
+func TestValidateBackupSnapshotSitesArgs(t *testing.T) {
+	err := ipc.ValidateBackupSnapshotSitesArgs(ipc.BackupSnapshotSitesArgs{})
+	if err == nil {
+		t.Fatal("expected snapshot_id required")
+	}
+	err = ipc.ValidateBackupSnapshotSitesArgs(ipc.BackupSnapshotSitesArgs{SnapshotID: "not a snapshot"})
+	if err == nil {
+		t.Fatal("expected invalid snapshot_id")
+	}
+	err = ipc.ValidateBackupSnapshotSitesArgs(ipc.BackupSnapshotSitesArgs{SnapshotID: "abcdef12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidateBackupExportArgs(t *testing.T) {
 	err := ipc.ValidateBackupExportArgs(ipc.BackupExportArgs{SnapshotID: "abcd1234"})
 	if err == nil {
