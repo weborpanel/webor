@@ -66,7 +66,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, 200, map[string]any{
 		"ok":     true,
 		"status": st,
-		"cli":    "sudo wbr update apply -channel " + st.Channel,
+		"cli":    "sudo wbr update apply -channel " + st.Channel + " -save-channel",
 	})
 }
 
@@ -133,7 +133,7 @@ func (s *Server) handleUpdateRequest(w http.ResponseWriter, r *http.Request) {
 		"status":      st,
 		"next": []string{
 			"sudo wbr approve " + id,
-			"sudo wbr update apply -channel " + st.Channel + " -approval-id " + id,
+			"sudo wbr update apply -channel " + st.Channel + " -save-channel -approval-id " + id,
 		},
 	})
 }

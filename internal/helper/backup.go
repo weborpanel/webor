@@ -70,11 +70,11 @@ type BackupListResult struct {
 
 // BackupSnapshotView is a panel-friendly snapshot row.
 type BackupSnapshotView struct {
-	ID        string               `json:"id"`
-	ShortID   string               `json:"short_id"`
-	Time      time.Time            `json:"time"`
-	Hostname  string               `json:"hostname"`
-	Sites     []backup.ManifestSite `json:"sites,omitempty"`
+	ID       string                `json:"id"`
+	ShortID  string                `json:"short_id"`
+	Time     time.Time             `json:"time"`
+	Hostname string                `json:"hostname"`
+	Sites    []backup.ManifestSite `json:"sites,omitempty"`
 }
 
 // BackupStatusResult reports tool + credential readiness.
@@ -237,7 +237,7 @@ func (o *Ops) BackupRun(ctx context.Context, cfgPath string) (*BackupRunResult, 
 		return nil, err
 	}
 
-	snapID, err := client.Backup(ctx, staging, []string{"webor", "hostname=" + host})
+	snapID, err := client.Backup(ctx, staging, backup.SnapshotTags(host, man.Sites))
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,9 @@ func (o *Ops) BackupRun(ctx context.Context, cfgPath string) (*BackupRunResult, 
 	return &BackupRunResult{SnapshotID: snapID, Sites: len(cfg.Sites)}, nil
 }
 
-// BackupList returns restic snapshots (manifest sites filled when dumpable).
+// BackupList returns restic snapshots. Site names come from site=* tags when
+// present (no per-snapshot S3 restore). Older snapshots leave Sites empty;
+// the panel loads them via BackupSnapshotSites on select.
 func (o *Ops) BackupList(ctx context.Context, cfgPath string) (*BackupListResult, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -268,14 +270,32 @@ func (o *Ops) BackupList(ctx context.Context, cfgPath string) (*BackupListResult
 			ShortID:  s.ShortID,
 			Time:     s.Time,
 			Hostname: s.Hostname,
-		}
-		// Best-effort: restore only manifest for site list (skip on failure).
-		if sites := o.snapshotManifestSites(ctx, client, s.ID); sites != nil {
-			view.Sites = sites
+			Sites:    backup.SitesFromSnapshotTags(s.Tags),
 		}
 		out.Snapshots = append(out.Snapshots, view)
 	}
 	return out, nil
+}
+
+// BackupSnapshotSites loads the site list for one snapshot (manifest dump).
+func (o *Ops) BackupSnapshotSites(ctx context.Context, cfgPath, snapID string) ([]backup.ManifestSite, error) {
+	snapID = strings.TrimSpace(snapID)
+	if snapID == "" {
+		return nil, fmt.Errorf("snapshot_id is required")
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	client, err := o.resticClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	sites := o.snapshotManifestSites(ctx, client, snapID)
+	if sites == nil {
+		return []backup.ManifestSite{}, nil
+	}
+	return sites, nil
 }
 
 func (o *Ops) snapshotManifestSites(ctx context.Context, client *restic.Client, snapID string) []backup.ManifestSite {
@@ -383,6 +403,20 @@ func (o *Ops) BackupRestore(ctx context.Context, args BackupRestoreArgs) error {
 		}
 		u := sites.Username(name)
 		_ = exec.Command("chown", "-R", u+":"+u, dst).Run()
+
+		var restoredSite *config.Site
+		if snapCfg != nil {
+			if s, _, ok := snapCfg.FindSite(name); ok {
+				restoredSite = &s
+			}
+		}
+		// Snapshots made before modes were preserved hold every file as 0600;
+		// make served trees readable by Caddy and restore exec bits on binaries.
+		if err := normalizeRestoredModes(name, restoredSite); err != nil {
+			return fmt.Errorf("restore permissions %s: %w", name, err)
+		}
+		// chown -R above reset the logs dir group; Caddy needs it to write access logs.
+		_ = logging.EnsureSiteLogsDir(name)
 
 		if snapCfg != nil {
 			if site, _, ok := snapCfg.FindSite(name); ok {
@@ -717,12 +751,19 @@ func mergeSite(cfg *config.Config, site config.Site) {
 	cfg.Sites = append(cfg.Sites, site)
 }
 
+// copyFile copies src to dst and keeps the source permission bits (not
+// setuid/setgid/sticky). Staging and restore trees are root-only, so this is
+// safe; dropping modes made restored static assets unreadable by Caddy.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -730,9 +771,14 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	return err
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(dst, info.Mode().Perm())
 }
 
 func copyDir(src, dst string) error {

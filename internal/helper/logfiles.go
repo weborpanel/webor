@@ -130,6 +130,8 @@ func (o *Ops) RotateAllLogs(cfg *config.Config) error {
 		}); err != nil {
 			return fmt.Errorf("site %s logs: %w", site.Name, err)
 		}
+		// Re-apply siteuser:caddy on current files after root-owned recreate.
+		_ = logging.EnsureSiteLogsDir(site.Name)
 	}
 	return nil
 }

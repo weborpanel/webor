@@ -72,6 +72,7 @@
 	let manualSites = $state('');
 	let includePanel = $state(false);
 	let downloading = $state<'' | 'selected' | 'all'>('');
+	let loadingSites = $state(false);
 
 	type ApprAction =
 		| { kind: 'configure' }
@@ -186,6 +187,30 @@
 			snapshots = [];
 		} finally {
 			loadingSnapshots = false;
+		}
+	}
+
+	async function onSnapshotChange() {
+		selectedSites = [];
+		manualSites = '';
+		const id = selectedSnap;
+		if (!id) return;
+		const snap = snapshots.find((s) => s.id === id || s.short_id === id);
+		if (snap?.sites && snap.sites.length > 0) return;
+		loadingSites = true;
+		try {
+			const r = await request<{ sites?: ManifestSite[] }>(
+				`/api/backup/snapshots/${encodeURIComponent(id)}`
+			);
+			if (!r.ok) return;
+			const sites = r.data.sites ?? [];
+			snapshots = snapshots.map((s) =>
+				s.id === id || s.short_id === id ? { ...s, sites } : s
+			);
+		} catch {
+			/* keep manual entry fallback */
+		} finally {
+			loadingSites = false;
 		}
 	}
 
@@ -643,13 +668,7 @@
 				{:else}
 					<label class="wbr-field">
 						<span>Snapshot</span>
-						<select
-							bind:value={selectedSnap}
-							onchange={() => {
-								selectedSites = [];
-								manualSites = '';
-							}}
-						>
+						<select bind:value={selectedSnap} onchange={onSnapshotChange}>
 							<option value="">Choose…</option>
 							{#each snapshots as s (s.id || s.short_id)}
 								<option value={s.id || s.short_id}>
@@ -661,7 +680,9 @@
 							{/each}
 						</select>
 					</label>
-					{#if activeSites.length}
+					{#if loadingSites}
+						<p class="hint">Loading sites…</p>
+					{:else if activeSites.length}
 						<div class="site-tools">
 							<button class="wbr-btn wbr-btn-ghost sm" type="button" onclick={selectAllSites}>Select all</button>
 							<button class="wbr-btn wbr-btn-ghost sm" type="button" onclick={() => (selectedSites = [])}>

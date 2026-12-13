@@ -2,10 +2,12 @@ package logging
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/weborpanel/webor/internal/config"
@@ -85,6 +87,12 @@ func RotateDir(opt RotateDirOptions) error {
 		if !needDate && !needSize {
 			continue
 		}
+		// Empty currents: don't mint a trail of 0-byte dated stubs. Bump mtime
+		// so the next hourly pass treats the file as today's.
+		if st.Size() == 0 && !needSize {
+			_ = os.Chtimes(cur, now, now)
+			continue
+		}
 		date := modDay
 		if needDate {
 			date = modDay
@@ -92,18 +100,56 @@ func RotateDir(opt RotateDirOptions) error {
 			date = today
 		}
 		dest := nextRotatedPath(opt.Dir, stream, date)
-		if err := os.Rename(cur, dest); err != nil {
+		// copytruncate keeps the current inode so Caddy (and other long-lived
+		// writers) keep appending after rotate. Rename+recreate left them
+		// writing to the rotated file while the panel tailed an empty new one.
+		if err := copyTruncate(cur, dest); err != nil {
 			return fmt.Errorf("rotate %s: %w", cur, err)
 		}
-		// Recreate empty current so writers with open FDs still append to old inode;
-		// systemd append reopens on restart; Caddy may need reload — acceptable.
-		f, err := os.OpenFile(cur, os.O_CREATE|os.O_WRONLY, 0o640)
-		if err == nil {
-			_ = f.Close()
+		_ = os.Chmod(cur, 0o660)
+		if st, err := os.Stat(opt.Dir); err == nil {
+			if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+				_ = os.Chown(cur, int(sys.Uid), int(sys.Gid))
+			}
 		}
 	}
 
 	return pruneDir(opt.Dir, cutoff, opt.HostOnlyStreams)
+}
+
+// copyTruncate copies cur to dest then truncates cur in place.
+func copyTruncate(cur, dest string) error {
+	in, err := os.Open(cur)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	mode := st.Mode().Perm()
+	if mode == 0 {
+		mode = 0o660
+	}
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(dest)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(dest)
+		return closeErr
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+		_ = os.Chown(dest, int(sys.Uid), int(sys.Gid))
+	}
+	return os.Truncate(cur, 0)
 }
 
 func nextRotatedPath(dir, stream, date string) string {
@@ -153,8 +199,14 @@ func pruneDir(dir, cutoff string, hostOnly []string) error {
 			return list[i].index > list[j].index
 		})
 		for _, it := range list {
+			path := filepath.Join(dir, it.name)
 			if it.date < cutoff {
-				_ = os.Remove(filepath.Join(dir, it.name))
+				_ = os.Remove(path)
+				continue
+			}
+			// Drop empty rotated stubs left by older rename-based rotation.
+			if st, err := os.Stat(path); err == nil && st.Size() == 0 {
+				_ = os.Remove(path)
 			}
 		}
 	}

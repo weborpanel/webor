@@ -298,6 +298,9 @@ sites:
 	if !strings.Contains(s, "/srv/sites/app.example.com/logs/access.log") {
 		t.Fatalf("missing app access log path: %s", s)
 	}
+	if !strings.Contains(s, `"roll": false`) {
+		t.Fatal("access log file writer should disable Caddy rolling")
+	}
 	if !strings.Contains(s, `"logging"`) {
 		t.Fatal("missing top-level logging block")
 	}
