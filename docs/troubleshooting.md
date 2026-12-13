@@ -83,16 +83,19 @@ make web build && sudo ./install/install.sh --yes --skip-ptr --bin-dir ./bin
 sudo systemctl restart webor-helper webor
 ```
 
-Bootstrap defaults to **beta**. `WEBOR_CHANNEL=… curl … | sudo bash` does **not** set the channel for `sudo bash` — put `--channel` after `bash -s --`, or `sudo env WEBOR_CHANNEL=… bash`.
+Bootstrap defaults to **stable**. For beta: `curl -fsSL https://webor.dev/install | sudo bash -s -- --channel beta`. `WEBOR_CHANNEL=… curl … | sudo bash` does **not** set the channel for `sudo bash` — put `--channel` after `bash -s --`, or `sudo env WEBOR_CHANNEL=… bash`.
 
 Prefer in-place updates:
 
 ```bash
 wbr update check
 sudo wbr update apply
+# switch channel (persists WBR_CHANNEL):
+sudo wbr update apply -channel stable -save-channel
+sudo wbr update apply -channel beta -save-channel
 ```
 
-Channel is read from `WBR_CHANNEL` in `/etc/webor/panel.env` (set by bootstrap `--channel`). Account → Updates can check and request approval; apply stays root CLI.
+Channel is read from `WBR_CHANNEL` in `/etc/webor/panel.env` (set by bootstrap `--channel` or `-save-channel`). Account → Updates can pick a channel, check, and request approval; apply stays root CLI.
 
 After apply, helper refreshes `webor-caddy.service` (`ReadWritePaths` includes
 `/srv/sites`) and re-renders Caddy with per-site `access.log`.
@@ -113,7 +116,7 @@ sudo systemctl is-active webor-caddy
 sudo journalctl -u webor-caddy -n 30 --no-pager
 ```
 
-Then refresh binaries if needed: `curl -fsSL https://webor.dev/install | sudo bash -s -- --channel beta`
+Then refresh binaries if needed: `curl -fsSL https://webor.dev/install | sudo bash`
 
 If the UI looks stale, hard-refresh the browser. Version appears in the panel sidebar (`Webor <version>`).
 

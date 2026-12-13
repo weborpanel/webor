@@ -166,19 +166,23 @@
 				status?: UpdateStatus;
 				cli?: string;
 				error?: string;
-			}>('/api/update/check', { method: 'POST', json: {} });
+			}>('/api/update/check', {
+				method: 'POST',
+				json: { channel: updateChannel }
+			});
 			if (!r.ok) {
 				updateError = r.data.error || 'Check failed';
 				return;
 			}
 			updateStatus = r.data.status ?? null;
-			updateCli = r.data.cli || '';
+			updateCli =
+				r.data.cli || `sudo wbr update apply -channel ${updateChannel} -save-channel`;
 			if (updateStatus?.channel) updateChannel = updateStatus.channel;
 			if (updateStatus?.current) updateCurrent = updateStatus.current;
 			if (updateStatus?.newer) {
 				toasts.success(`Update available: ${updateStatus.latest}`);
 			} else {
-				toasts.success('Already up to date');
+				toasts.success(`Up to date on ${updateChannel}`);
 			}
 		} catch (e) {
 			updateError = errorMessage(e);
@@ -379,25 +383,35 @@
 		<p class="wbr-muted small">System follows your operating system setting. Saved in this browser.</p>
 	</Card>
 
-	<Card title="Updates" description="Check the release channel and apply from the VPS as root">
+	<Card title="Updates" description="Pick a channel, check for updates, apply as root on the VPS">
 		{#snippet actions()}
 			<StatusPill tone="neutral" label={updateChannel} />
 		{/snippet}
 		<p class="wbr-muted small">
 			Running
-			<strong>Webor {updateStatus?.current || updateCurrent || overview.data?.version || '…'}</strong>
-			on channel <code>{updateChannel}</code>.
+			<strong>Webor {updateStatus?.current || updateCurrent || overview.data?.version || '…'}</strong>.
+			Choose a channel, then check — apply with <code>-save-channel</code> to persist the switch.
 		</p>
+		<label class="wbr-field">
+			<span>Release channel</span>
+			<select bind:value={updateChannel} disabled={updateBusy} onchange={() => (updateStatus = null)}>
+				<option value="stable">stable</option>
+				<option value="beta">beta</option>
+			</select>
+		</label>
 		{#if updateStatus}
 			{#if updateStatus.newer}
 				<div class="ok-row">
 					<Icon name="download" size={18} />
 					<p>
-						{updateStatus.latest} is available.
+						{updateStatus.latest} is available on <code>{updateStatus.channel}</code>.
 						Apply as root on the VPS (panel never writes binaries itself).
 					</p>
 				</div>
-				<CopyField label="Apply update" value={updateCli || `sudo wbr update apply -channel ${updateChannel}`} />
+				<CopyField
+					label="Apply update"
+					value={updateCli || `sudo wbr update apply -channel ${updateChannel} -save-channel`}
+				/>
 				<div class="update-actions">
 					<button type="button" class="wbr-btn" disabled={updateBusy} onclick={requestUpdateApproval}>
 						{updateBusy ? 'Working…' : 'Request update approval'}
@@ -414,6 +428,10 @@
 					<Icon name="check" size={18} />
 					<p>Up to date with {updateStatus.latest} on {updateStatus.channel}.</p>
 				</div>
+				<CopyField
+					label="Switch to this channel"
+					value={updateCli || `sudo wbr update apply -channel ${updateChannel} -save-channel`}
+				/>
 			{/if}
 		{/if}
 		{#if updateError}<p class="wbr-error">{updateError}</p>{/if}

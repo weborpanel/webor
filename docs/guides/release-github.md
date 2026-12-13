@@ -6,7 +6,7 @@ Tag builds publish two sets of binaries to GitHub Releases. The server tarball (
 
 | What | URL |
 |------|-----|
-| Bootstrap (canonical) | `https://webor.dev/install` (defaults to **beta** until stable `v0.1.0`) |
+| Bootstrap (canonical) | `https://webor.dev/install` (defaults to **stable**) |
 | Bootstrap (repo) | `https://raw.githubusercontent.com/weborpanel/webor/main/install/public/install` |
 | Bootstrap (channel asset) | `https://github.com/weborpanel/webor/releases/download/beta/install` |
 | Beta amd64 | `https://github.com/weborpanel/webor/releases/download/beta/webor-linux-amd64.tar.gz` |
@@ -26,14 +26,21 @@ Idempotent — re-run to pick up the latest channel build (no S3 hop required):
 curl -fsSL https://webor.dev/install | sudo bash
 # lab / no PTR:
 curl -fsSL https://webor.dev/install | sudo bash -s -- --skip-ptr
-# or force channel + persist base:
+# beta channel:
 curl -fsSL https://webor.dev/install | sudo bash -s -- --channel beta
+```
+
+Switch channel on an existing VPS (persists `WBR_CHANNEL` in `/etc/webor/panel.env`):
+
+```bash
+sudo wbr update apply -channel stable -save-channel
+sudo wbr update apply -channel beta -save-channel
 ```
 
 Already installed with an old S3 `WBR_BASE_URL`:
 
 ```bash
-sudo wbr update apply -channel beta \
+sudo wbr update apply -channel stable \
   -base-url https://github.com/weborpanel/webor/releases/download \
   -save-channel -force
 ```
