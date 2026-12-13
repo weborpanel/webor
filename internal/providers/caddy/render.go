@@ -93,6 +93,9 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 				"writer": map[string]any{
 					"output":   "file",
 					"filename": accessPath,
+					// Webor rotates via wbr logs rotate (copytruncate); Caddy's
+					// own rolling would fight that and hold FDs across renames.
+					"roll": false,
 				},
 				"encoder": map[string]any{"format": "json"},
 				"include": []string{"http.log.access." + loggerID},
