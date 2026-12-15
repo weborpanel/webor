@@ -266,7 +266,8 @@ func (s *Server) smSetEnabled(caller, username string, raw json.RawMessage) site
 
 func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) sitemanage.Response {
 	var args struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		Serve string `json:"serve"` // static (default) | proxy
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return sitemanage.Response{OK: false, Error: "invalid args"}
@@ -275,6 +276,13 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 	if labelOrHost == "" {
 		return sitemanage.Response{OK: false, Error: "name is required"}
 	}
+	serve := strings.ToLower(strings.TrimSpace(args.Serve))
+	if serve == "" {
+		serve = "static"
+	}
+	if serve != "static" && serve != "proxy" {
+		return sitemanage.Response{OK: false, Error: `serve must be "static" or "proxy"`}
+	}
 
 	sitesMu.Lock()
 	defer sitesMu.Unlock()
@@ -282,7 +290,8 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 	if err != nil {
 		return sitemanage.Response{OK: false, Error: err.Error()}
 	}
-	if _, _, ok := cfg.FindSite(caller); !ok {
+	callerSite, _, ok := cfg.FindSite(caller)
+	if !ok {
 		return sitemanage.Response{OK: false, Error: "site not found"}
 	}
 	zoneRoot, err := sitemanage.ZoneRootOf(cfg, caller)
@@ -313,8 +322,26 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 		Parent:    zoneRoot,
 		ManagedBy: caller,
 		Type:      config.SiteTypeStatic,
-		Root:      "public",
+		HTTPS:     callerSite.HTTPS,
 		Limits:    config.Limits{DiskQuota: config.DefaultDiskQuota},
+	}
+	switch serve {
+	case "static":
+		child.Root = "public"
+	case "proxy":
+		port, ws, err := managerUpstream(callerSite)
+		if err != nil {
+			return sitemanage.Response{OK: false, Error: err.Error()}
+		}
+		child.Routes = []config.SiteRoute{{
+			Name:      "upstream",
+			Path:      "/",
+			Handler:   config.RouteHandlerApp,
+			Enabled:   true,
+			Exec:      config.RouteExecUpstream,
+			Port:      port,
+			WebSocket: ws,
+		}}
 	}
 	cfg.Sites = append(cfg.Sites, child)
 	if err := cfg.Validate(); err != nil {
@@ -333,13 +360,45 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 		"name":       child.Name,
 		"parent":     zoneRoot,
 		"managed_by": caller,
-		"root":       "public",
+		"serve":      serve,
+	}
+	if serve == "static" {
+		out["root"] = "public"
+	}
+	if serve == "proxy" && len(child.Routes) > 0 {
+		out["upstream_port"] = child.Routes[0].Port
 	}
 	if len(warnings) > 0 {
 		out["warning"] = strings.Join(warnings, "; ")
 	}
-	s.smAudit(username, sitemanage.OpAddSubdomain, map[string]any{"name": child.Name}, "ok")
+	s.smAudit(username, sitemanage.OpAddSubdomain, map[string]any{"name": child.Name, "serve": serve}, "ok")
 	return sitemanage.Response{OK: true, Result: out}
+}
+
+// managerUpstream picks the caller's first app route with a bound port (prefer /api).
+func managerUpstream(caller config.Site) (port int, websocket bool, err error) {
+	config.NormalizeSiteRoutes(&caller)
+	var fallback *config.SiteRoute
+	for i := range caller.Routes {
+		r := caller.Routes[i]
+		if !r.Enabled || r.Handler != config.RouteHandlerApp || config.IsUpstreamRoute(r) {
+			continue
+		}
+		if r.Port < config.RoutePortMin || r.Port > config.RoutePortMax {
+			continue
+		}
+		cp := r
+		if r.Path == "/api" || strings.HasPrefix(r.Path, "/api/") {
+			return r.Port, r.WebSocket, nil
+		}
+		if fallback == nil {
+			fallback = &cp
+		}
+	}
+	if fallback != nil {
+		return fallback.Port, fallback.WebSocket, nil
+	}
+	return 0, false, fmt.Errorf("serve=proxy requires the manager site to have an app route with a port")
 }
 
 func (s *Server) smListSubdomains(caller string) sitemanage.Response {

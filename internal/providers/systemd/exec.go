@@ -63,6 +63,9 @@ func ResolveBackendExec(site config.Site, route config.SiteRoute, nodeBinOverrid
 	if execRaw == "" {
 		return AppExec{}, fmt.Errorf("site %s route %s: exec is required", site.Name, route.Name)
 	}
+	if config.IsUpstreamRoute(route) {
+		return AppExec{}, fmt.Errorf("site %s route %s: upstream proxy has no local unit", site.Name, route.Name)
+	}
 	apiRoot := sites.APIs(site.Name, route.Name)
 	if !route.HasNodeRuntime() {
 		return resolveBinaryExec(apiRoot, execRaw)

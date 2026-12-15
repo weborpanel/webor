@@ -49,6 +49,9 @@ func (o *Ops) EnsureHTTPBackend(site config.Site, backend config.SiteRoute) (*En
 		return nil, fmt.Errorf("backend not enabled")
 	}
 	config.NormalizeRoute(&backend)
+	if config.IsUpstreamRoute(backend) {
+		return nil, fmt.Errorf("upstream proxy has no local unit")
+	}
 	if err := o.CreateSiteUser(site.Name); err != nil {
 		return nil, err
 	}

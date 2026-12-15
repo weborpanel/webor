@@ -36,6 +36,9 @@ func (o *Ops) ApplySiteLimits(site config.Site) error {
 		restart = append(restart, toRestart...)
 	case config.SiteTypeStatic:
 		for _, b := range site.AppRoutes() {
+			if config.IsUpstreamRoute(b) {
+				continue
+			}
 			unit, body, err := systemd.RenderHTTPBackendUnit(site, b)
 			if err != nil {
 				return fmt.Errorf("backend %s: %w", b.Name, err)

@@ -10,6 +10,9 @@ import (
 const (
 	RouteHandlerStatic = "static"
 	RouteHandlerApp    = "app"
+	// RouteExecUpstream marks an app route that reverse_proxies to another
+	// process's port (no local unit). Used by site-manage serve=proxy tenants.
+	RouteExecUpstream = "upstream"
 
 	RoutePortMin = 20000
 	RoutePortMax = 29999
@@ -308,6 +311,15 @@ func ValidateSiteRoute(siteType string, r *SiteRoute) error {
 		}
 		return nil
 	}
+	if IsUpstreamRoute(*r) {
+		if r.Port < RoutePortMin || r.Port > RoutePortMax {
+			return fmt.Errorf("route.port %d out of range %d-%d (required for upstream)", r.Port, RoutePortMin, RoutePortMax)
+		}
+		if r.Runtime != nil {
+			return fmt.Errorf("route.runtime is not valid for upstream proxies")
+		}
+		return nil
+	}
 	if strings.TrimSpace(r.Exec) == "" {
 		return fmt.Errorf("route.exec is required for app handlers")
 	}
@@ -321,6 +333,11 @@ func ValidateSiteRoute(siteType string, r *SiteRoute) error {
 		return fmt.Errorf("route.port %d out of range %d-%d", r.Port, RoutePortMin, RoutePortMax)
 	}
 	return nil
+}
+
+// IsUpstreamRoute reports whether the app route only reverse_proxies (no unit).
+func IsUpstreamRoute(r SiteRoute) bool {
+	return strings.EqualFold(strings.TrimSpace(r.Exec), RouteExecUpstream)
 }
 
 func pathOverlaps(a, b string) bool {

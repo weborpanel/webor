@@ -337,6 +337,10 @@ func (c *Config) Validate() error {
 			if !r.Enabled || r.Handler != RouteHandlerApp || r.Port == 0 {
 				continue
 			}
+			// Upstream proxies intentionally share the manager's listen port.
+			if IsUpstreamRoute(r) {
+				continue
+			}
 			p := r.Port
 			label := fmt.Sprintf("%s/%s", s.Name, r.Name)
 			if other, ok := seenPorts[p]; ok {

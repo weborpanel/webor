@@ -36,6 +36,13 @@ sites:
     parent: example.com
     type: static
     root: public
+    routes:
+      - name: api
+        path: /api
+        handler: app
+        exec: server.js
+        port: 20017
+        websocket: true
   - name: dev.example.com
     parent: example.com
     zone: true
@@ -45,6 +52,12 @@ sites:
     parent: dev.example.com
     type: static
     root: public
+    routes:
+      - name: api
+        path: /api
+        handler: app
+        exec: server.js
+        port: 20018
 `)
 	if err := os.WriteFile(cfgPath, raw, 0o644); err != nil {
 		t.Fatal(err)
@@ -97,6 +110,31 @@ sites:
 	tenant, _, ok := cfg.FindSite("bakingo.example.com")
 	if !ok || tenant.Parent != "example.com" || tenant.ManagedBy != "api.example.com" || tenant.Zone {
 		t.Fatalf("tenant: %+v", tenant)
+	}
+	if tenant.Root != "public" || len(tenant.AppRoutes()) != 0 {
+		t.Fatalf("default serve=static tenant: %+v", tenant)
+	}
+
+	// Proxy tenant: whole host → manager API port, no local unit.
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpAddSubdomain,
+		Args: json.RawMessage(`{"name":"shop","serve":"proxy"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("AddSubdomain proxy: %+v", resp)
+	}
+	cfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shop, _, ok := cfg.FindSite("shop.example.com")
+	if !ok || shop.ManagedBy != "api.example.com" {
+		t.Fatalf("shop tenant: %+v", shop)
+	}
+	apps := shop.AppRoutes()
+	if len(apps) != 1 || apps[0].Path != "/" || apps[0].Port != 20017 || !config.IsUpstreamRoute(apps[0]) {
+		t.Fatalf("proxy route: %+v", apps)
 	}
 
 	// Manager can maintenance its tenant.
