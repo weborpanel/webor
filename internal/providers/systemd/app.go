@@ -117,8 +117,7 @@ func appendHardening(svc *strings.Builder, site config.Site, root, logFile strin
 	}
 	// ProtectSystem=strict + ReadWritePaths needs this path before NAMESPACE setup.
 	// /run is tmpfs — RuntimeDirectory recreates it on every start (survives reboot).
-	// Use the /run/webor directory (not the sock path): systemd fails NAMESPACE if a
-	// ReadWritePaths file is missing; AF_UNIX connect still needs the dir writable.
+	// Site-manage dir (/run/webor/panel) must be RW for AF_UNIX connect; DAC still applies.
 	fmt.Fprintf(svc, "RuntimeDirectory=%s\n", filepath.Join("webor", "sites", site.Name))
 	fmt.Fprintf(svc, "RuntimeDirectoryPreserve=yes\n")
 	fmt.Fprintf(svc, "NoNewPrivileges=true\n")
@@ -200,7 +199,7 @@ func RenderAppUnits(site config.Site) (AppUnits, error) {
 		fmt.Fprintf(&backend, "Group=%s\n", user)
 		fmt.Fprintf(&backend, "WorkingDirectory=%s\n", root)
 		fmt.Fprintf(&backend, "Environment=WBR_SOCK=%s\n", backendSock)
-		fmt.Fprintf(&backend, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
+		fmt.Fprintf(&backend, "Environment=WEBOR_MANAGE_SOCKET=%s\n", sitemanage.DefaultSocketPath)
 		if appExec.PathEnv != "" {
 			fmt.Fprintf(&backend, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 		}
@@ -242,7 +241,7 @@ func RenderAppUnits(site config.Site) (AppUnits, error) {
 	fmt.Fprintf(&svc, "User=%s\n", user)
 	fmt.Fprintf(&svc, "Group=%s\n", user)
 	fmt.Fprintf(&svc, "WorkingDirectory=%s\n", root)
-	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
+	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=%s\n", sitemanage.DefaultSocketPath)
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 	}

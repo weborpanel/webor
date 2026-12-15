@@ -7,7 +7,9 @@ import "encoding/json"
 const ProtocolVersion = 1
 
 // DefaultSocketPath is the on-host site-manage socket.
-const DefaultSocketPath = "/run/webor/site-manage.sock"
+// DefaultSocketPath is under the panel RuntimeDirectory (webor/panel), not the
+// helper's /run/webor root — the panel user must own the listen path.
+const DefaultSocketPath = "/run/webor/panel/site-manage.sock"
 
 // EnvSocket is injected into site units for discoverability.
 const EnvSocket = "WEBOR_MANAGE_SOCKET"

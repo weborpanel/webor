@@ -9,6 +9,7 @@ import (
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/logging"
 	"github.com/weborpanel/webor/internal/sites"
+	"github.com/weborpanel/webor/internal/sitemanage"
 )
 
 // CronUnits holds rendered oneshot service + timer for one cron job.
@@ -83,7 +84,7 @@ func RenderCronUnitsWithNode(site config.Site, job config.CronJob, nodeBinOverri
 	fmt.Fprintf(&svc, "User=%s\n", user)
 	fmt.Fprintf(&svc, "Group=%s\n", user)
 	fmt.Fprintf(&svc, "WorkingDirectory=%s\n", root)
-	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
+	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=%s\n", sitemanage.DefaultSocketPath)
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 	}

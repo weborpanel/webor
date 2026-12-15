@@ -8,6 +8,7 @@ import (
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/logging"
 	"github.com/weborpanel/webor/internal/sites"
+	"github.com/weborpanel/webor/internal/sitemanage"
 )
 
 // HTTPBackendUnitPrefix is applied to static-site HTTP backend units.
@@ -56,7 +57,8 @@ func RenderHTTPBackendUnitWithNode(site config.Site, route config.SiteRoute, nod
 	var svc strings.Builder
 	fmt.Fprintf(&svc, "[Unit]\n")
 	fmt.Fprintf(&svc, "Description=Webor HTTP backend %s (%s)\n", site.Name, route.Name)
-	fmt.Fprintf(&svc, "After=network.target\n")
+	fmt.Fprintf(&svc, "After=network.target webor.service\n")
+	fmt.Fprintf(&svc, "Wants=webor.service\n")
 	fmt.Fprintf(&svc, "\n[Service]\n")
 	fmt.Fprintf(&svc, "Type=simple\n")
 	fmt.Fprintf(&svc, "User=%s\n", user)
@@ -65,7 +67,7 @@ func RenderHTTPBackendUnitWithNode(site config.Site, route config.SiteRoute, nod
 	fmt.Fprintf(&svc, "Environment=HOST=127.0.0.1\n")
 	fmt.Fprintf(&svc, "Environment=PORT=%d\n", route.Port)
 	fmt.Fprintf(&svc, "Environment=WBR_PORT=%d\n", route.Port)
-	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
+	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=%s\n", sitemanage.DefaultSocketPath)
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 	}

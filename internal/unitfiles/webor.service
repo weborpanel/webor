@@ -19,6 +19,9 @@ StateDirectory=webor
 ConfigurationDirectory=webor
 ConfigurationDirectoryMode=0751
 LogsDirectory=webor
+# Site-manage sock lives here (panel-owned); helper keeps /run/webor for helper.sock.
+RuntimeDirectory=webor/panel
+RuntimeDirectoryMode=0755
 
 NoNewPrivileges=true
 PrivateTmp=true
@@ -39,8 +42,7 @@ SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 CapabilityBoundingSet=
 AmbientCapabilities=
-ReadWritePaths=/var/lib/webor /etc/webor /run/webor
-# Helper + site-manage sockets share the helper runtime directory (group webor).
+ReadWritePaths=/var/lib/webor /etc/webor
 BindReadOnlyPaths=/usr/local/bin/webor
 
 [Install]

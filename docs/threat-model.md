@@ -94,7 +94,7 @@ Ship public beta when:
 
 ## Site-manage socket (site apps)
 
-Site workloads may call a **narrow** local API on `/run/webor/site-manage.sock` (peercred → site uid → domain). This is intentionally not the helper socket and not an admin session.
+Site workloads may call a **narrow** local API on `/run/webor/panel/site-manage.sock` (peercred → site uid → domain). This is intentionally not the helper socket and not an admin session.
 
 | Allowed | Denied |
 | --- | --- |
