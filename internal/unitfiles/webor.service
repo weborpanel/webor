@@ -40,7 +40,7 @@ SystemCallErrorNumber=EPERM
 CapabilityBoundingSet=
 AmbientCapabilities=
 ReadWritePaths=/var/lib/webor /etc/webor /run/webor
-# Helper + site-manage sockets live under /run/webor (helper RuntimeDirectory; group webor).
+# Helper + site-manage sockets share the helper runtime directory (group webor).
 BindReadOnlyPaths=/usr/local/bin/webor
 
 [Install]

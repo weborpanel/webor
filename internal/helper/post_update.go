@@ -20,10 +20,17 @@ const migrateStampName = "post-update-migrated"
 
 // EnsureSystemUnits refreshes host systemd units from the embedded copies
 // (ReadWritePaths, hardening). Restarts Caddy when webor-caddy.service changes
-// so new sandbox paths take effect.
+// so new sandbox paths take effect. Restarts the panel when units change so
+// ProtectSystem namespaces pick up new ReadWritePaths (e.g. /run/webor).
 func (o *Ops) EnsureSystemUnits() error {
-	_, err := unitfiles.Install(unitfiles.InstallOptions{RestartCaddy: true})
-	return err
+	changed, err := unitfiles.Install(unitfiles.InstallOptions{RestartCaddy: true})
+	if err != nil {
+		return err
+	}
+	if changed {
+		_ = o.SystemctlRestart("webor")
+	}
+	return nil
 }
 
 // PostUpdateMigrateIfNeeded runs PostUpdateMigrate once per binary version
