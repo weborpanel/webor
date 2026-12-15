@@ -12,6 +12,7 @@ import (
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/logging"
 	"github.com/weborpanel/webor/internal/sites"
+	"github.com/weborpanel/webor/internal/sitemanage"
 )
 
 // AppUnits holds rendered unit basenames and file bodies for one app site.
@@ -116,13 +117,14 @@ func appendHardening(svc *strings.Builder, site config.Site, root, logFile strin
 	}
 	// ProtectSystem=strict + ReadWritePaths needs this path before NAMESPACE setup.
 	// /run is tmpfs — RuntimeDirectory recreates it on every start (survives reboot).
+	// site-manage.sock must be writable in the namespace (AF_UNIX connect); DAC still applies.
 	fmt.Fprintf(svc, "RuntimeDirectory=%s\n", filepath.Join("webor", "sites", site.Name))
 	fmt.Fprintf(svc, "RuntimeDirectoryPreserve=yes\n")
 	fmt.Fprintf(svc, "NoNewPrivileges=true\n")
 	fmt.Fprintf(svc, "ProtectSystem=strict\n")
 	fmt.Fprintf(svc, "ProtectHome=true\n")
 	fmt.Fprintf(svc, "PrivateTmp=true\n")
-	fmt.Fprintf(svc, "ReadWritePaths=%s %s\n", root, sites.SiteRuntime(site.Name))
+	fmt.Fprintf(svc, "ReadWritePaths=%s %s %s\n", root, sites.SiteRuntime(site.Name), sitemanage.DefaultSocketPath)
 }
 
 func renderSocketUnit(domain, sockPath string) string {
