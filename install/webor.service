@@ -39,8 +39,8 @@ SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 CapabilityBoundingSet=
 AmbientCapabilities=
-ReadWritePaths=/var/lib/webor /etc/webor
-# Helper socket lives under /run/webor (helper RuntimeDirectory + group webor).
+ReadWritePaths=/var/lib/webor /etc/webor /run/webor
+# Helper + site-manage sockets live under /run/webor (helper RuntimeDirectory; group webor).
 BindReadOnlyPaths=/usr/local/bin/webor
 
 [Install]

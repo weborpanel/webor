@@ -117,14 +117,15 @@ func appendHardening(svc *strings.Builder, site config.Site, root, logFile strin
 	}
 	// ProtectSystem=strict + ReadWritePaths needs this path before NAMESPACE setup.
 	// /run is tmpfs — RuntimeDirectory recreates it on every start (survives reboot).
-	// site-manage.sock must be writable in the namespace (AF_UNIX connect); DAC still applies.
+	// Use the /run/webor directory (not the sock path): systemd fails NAMESPACE if a
+	// ReadWritePaths file is missing; AF_UNIX connect still needs the dir writable.
 	fmt.Fprintf(svc, "RuntimeDirectory=%s\n", filepath.Join("webor", "sites", site.Name))
 	fmt.Fprintf(svc, "RuntimeDirectoryPreserve=yes\n")
 	fmt.Fprintf(svc, "NoNewPrivileges=true\n")
 	fmt.Fprintf(svc, "ProtectSystem=strict\n")
 	fmt.Fprintf(svc, "ProtectHome=true\n")
 	fmt.Fprintf(svc, "PrivateTmp=true\n")
-	fmt.Fprintf(svc, "ReadWritePaths=%s %s %s\n", root, sites.SiteRuntime(site.Name), sitemanage.DefaultSocketPath)
+	fmt.Fprintf(svc, "ReadWritePaths=%s %s %s\n", root, sites.SiteRuntime(site.Name), filepath.Dir(sitemanage.DefaultSocketPath))
 }
 
 func renderSocketUnit(domain, sockPath string) string {

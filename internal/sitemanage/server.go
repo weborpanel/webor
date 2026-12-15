@@ -43,11 +43,12 @@ func (s *Server) ListenAndServe() error {
 		path = DefaultSocketPath
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o775); err != nil {
 		return fmt.Errorf("socket dir: %w", err)
 	}
-	// Helper IPC creates /run/webor as 0750; site users must traverse it to reach this socket.
-	_ = os.Chmod(dir, 0o755)
+	// Helper may create /run/webor as 0750; panel (group webor) must create the sock,
+	// and site users need other+x to traverse to it.
+	_ = os.Chmod(dir, 0o775)
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {

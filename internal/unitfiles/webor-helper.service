@@ -11,7 +11,8 @@ User=root
 Group=root
 ExecStart=/usr/local/bin/webor-helper -socket /run/webor/helper.sock -state-dir /var/lib/webor
 RuntimeDirectory=webor
-RuntimeDirectoryMode=0750
+# 0775: panel (group webor) binds site-manage.sock; site users need traverse (other+x).
+RuntimeDirectoryMode=0775
 # Keep default umask so public site files stay world-readable for Caddy.
 Restart=on-failure
 RestartSec=2

@@ -54,7 +54,8 @@ See [dns-https.md](dns-https.md).
 | App / API never listens | Binary not binding `PORT`/`HOST`, or unit failed | Check site journal in the panel; for API backends ensure the process uses the injected `PORT` |
 | Cron timer missing | `timers.target` unavailable | `sudo wbr doctor`; enable systemd timers |
 | Cron / Node app `status=203/EXEC` or `Permission denied` on `/var/lib/webor/runtimes/node/…` | State dir not traversable (`0750`/`0770`), or SELinux `var_lib_t` on the binary | `sudo chmod 755 /var/lib/webor`; on Enforcing also `sudo chcon -R -t bin_t /var/lib/webor/runtimes/node/*/bin`. Fixed in ≥0.1.0-beta.2 (helper no longer re-locks the state dir on restart) |
-| App/API `connect EACCES /run/webor/site-manage.sock` | Unit `ProtectSystem=strict` without the socket in `ReadWritePaths`, or stale unit after upgrade | Upgrade to ≥0.1.0-beta.47, then change a site setting (or redeploy) so units rewrite; confirm `ReadWritePaths=… /run/webor/site-manage.sock` in the backend unit |
+| App/API `connect EACCES /run/webor/site-manage.sock` | Unit `ProtectSystem=strict` without `/run/webor` in `ReadWritePaths`, or stale unit after upgrade | Upgrade to ≥0.1.0-beta.48, rewrite site units (settings change / redeploy); confirm `ReadWritePaths=… /run/webor` |
+| Backend `226/NAMESPACE` on `site-manage.sock` | `ReadWritePaths` pointed at a missing sock file, or panel could not bind the sock (`/run/webor` not writable) | ≥0.1.0-beta.48 uses dir `/run/webor` in site units and panel `ReadWritePaths`; `sudo systemctl restart webor-helper webor` then rewrite/restart the backend |
 | Delete site with data stuck pending | Approval not consumed | On the VPS: `sudo wbr approvals` then `sudo wbr approve <id>` |
 
 ## Databases and cache

@@ -40,15 +40,16 @@ func NewServer(socketPath string, handlers map[string]HandlerFunc) *Server {
 // ListenAndServe binds the Unix socket and serves forever.
 func (s *Server) ListenAndServe() error {
 	dir := filepath.Dir(s.SocketPath)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o775); err != nil {
 		return fmt.Errorf("socket dir: %w", err)
 	}
-	// Panel runs as user webor; allow group access to the socket directory.
+	// Panel (group webor) binds site-manage.sock; site users need other+x to traverse.
 	if g, err := user.LookupGroup("webor"); err == nil {
 		if gid, err := strconv.Atoi(g.Gid); err == nil {
 			_ = os.Chown(dir, 0, gid)
 		}
 	}
+	_ = os.Chmod(dir, 0o775)
 	_ = os.Remove(s.SocketPath)
 	ln, err := net.Listen("unix", s.SocketPath)
 	if err != nil {

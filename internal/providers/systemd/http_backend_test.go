@@ -41,7 +41,7 @@ func TestRenderHTTPBackendUnit(t *testing.T) {
 		"WorkingDirectory=" + apiRoot,
 		"RuntimeDirectory=webor/sites/example.com",
 		"RuntimeDirectoryPreserve=yes",
-		"ReadWritePaths=" + sites.Root("example.com") + " " + sites.SiteRuntime("example.com") + " /run/webor/site-manage.sock",
+		"ReadWritePaths=" + sites.Root("example.com") + " " + sites.SiteRuntime("example.com") + " /run/webor",
 		"ExecStart=" + apiRoot + "/server",
 		"MemoryMax=512M",
 		"CPUQuota=200%",
