@@ -35,6 +35,7 @@
 	let subName = $state('');
 	let subBusy = $state(false);
 	let subRemoving = $state('');
+	let zoneBusy = $state(false);
 
 	type PanelInfo = {
 		domain?: string;
@@ -359,6 +360,24 @@
 		}
 	}
 
+	async function setZone(on: boolean) {
+		zoneBusy = true;
+		try {
+			const r = await request(site.path('/zone'), { method: 'PUT', json: { zone: on } });
+			if (!r.ok) {
+				toasts.error(r.data.error || 'Could not update zone');
+				return;
+			}
+			site.setZone(on);
+			toasts.success(on ? 'Zone enabled — this site can have subdomains' : 'Zone disabled');
+			await loadSubdomains();
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			zoneBusy = false;
+		}
+	}
+
 	async function removeSubdomain(sub: string) {
 		const ok = await confirmDialog({
 			title: `Delete ${sub}?`,
@@ -505,15 +524,39 @@
 	</div>
 
 	<div class="col">
-		{#if site.isChild}
+		{#if site.isChild && !site.zone}
 			<Card title="Subdomain">
 				<p class="wbr-muted">
 					This site is a subdomain of
 					<a href={`/sites/${encodeURIComponent(site.parent)}/domains`}>{site.parent}</a>. Manage subdomains on
-					the parent.
+					the parent — or enable <strong>Zone</strong> below to host tenants under this hostname (e.g.
+					<code>app.{site.name}</code>).
 				</p>
+				<div class="zone-row">
+					<label class="zone-toggle">
+						<input
+							type="checkbox"
+							checked={false}
+							disabled={zoneBusy}
+							onchange={(e) => setZone((e.currentTarget as HTMLInputElement).checked)}
+						/>
+						<span>Zone — allow subdomains under this site</span>
+					</label>
+				</div>
 			</Card>
 		{:else}
+			{#if site.zone}
+				<Card title="Zone">
+					<p class="wbr-muted">
+						This site is a zone under
+						<a href={`/sites/${encodeURIComponent(site.parent)}/domains`}>{site.parent}</a>. SDK managers
+						create tenants here; disable zone only after removing children.
+					</p>
+					<button class="wbr-btn-danger sm" type="button" disabled={zoneBusy} onclick={() => setZone(false)}>
+						{zoneBusy ? '…' : 'Disable zone'}
+					</button>
+				</Card>
+			{/if}
 			<Card title="Subdomains" description="Separate sites that share this site's databases and cache" flush>
 				{#if subLoading && subdomains.length === 0}
 					<div class="pad"><Skeleton lines={2} /></div>
@@ -814,6 +857,17 @@
 		font-weight: 700;
 		text-decoration: none;
 		overflow-wrap: anywhere;
+	}
+
+	.zone-row {
+		margin-top: 0.75rem;
+	}
+	.zone-toggle {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: 0.9rem;
+		cursor: pointer;
 	}
 
 	.add-sub {

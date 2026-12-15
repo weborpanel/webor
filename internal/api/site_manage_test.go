@@ -1,0 +1,238 @@
+package api
+
+import (
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/weborpanel/webor/internal/auth"
+	"github.com/weborpanel/webor/internal/config"
+	"github.com/weborpanel/webor/internal/sitemanage"
+)
+
+func TestSiteManageManagedByAndZone(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	stateDir := filepath.Join(dir, "state")
+	caddyPath := filepath.Join(dir, "caddy.json")
+	sock := filepath.Join(dir, "site-manage.sock")
+
+	raw := []byte(`
+version: 1
+panel:
+  port: 0
+sites:
+  - name: example.com
+    type: static
+    root: public
+  - name: backoffice.example.com
+    parent: example.com
+    type: static
+    root: public
+  - name: api.example.com
+    parent: example.com
+    type: static
+    root: public
+  - name: dev.example.com
+    parent: example.com
+    zone: true
+    type: static
+    root: public
+  - name: api.dev.example.com
+    parent: dev.example.com
+    type: static
+    root: public
+`)
+	if err := os.WriteFile(cfgPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := config.OpenDB(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	srv := &Server{
+		Account:         &auth.Account{DB: db},
+		ConfigPath:      cfgPath,
+		CaddyConfigPath: caddyPath,
+		HTTPListen:      ":8080",
+		DisableHTTPS:    true,
+		StateDir:        stateDir,
+		HelperSocket:    "",
+	}
+
+	ms, err := srv.StartSiteManage(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ms.Close() })
+
+	// Manager cannot touch unmarked sibling.
+	resp := srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpSetMaintenance,
+		Args: json.RawMessage(`{"site":"backoffice.example.com","enabled":true}`),
+	})
+	if resp.OK {
+		t.Fatalf("expected deny backoffice: %+v", resp)
+	}
+
+	// Manager creates tenant under apex.
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpAddSubdomain,
+		Args: json.RawMessage(`{"name":"bakingo"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("AddSubdomain: %+v", resp)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, _, ok := cfg.FindSite("bakingo.example.com")
+	if !ok || tenant.Parent != "example.com" || tenant.ManagedBy != "api.example.com" || tenant.Zone {
+		t.Fatalf("tenant: %+v", tenant)
+	}
+
+	// Manager can maintenance its tenant.
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpSetMaintenance,
+		Args: json.RawMessage(`{"site":"bakingo.example.com","enabled":true,"message":"up"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("SetMaintenance tenant: %+v", resp)
+	}
+
+	// Zone manager creates under zone root.
+	resp = srv.handleSiteManage("api.dev.example.com", "wbr_api_dev_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpAddSubdomain,
+		Args: json.RawMessage(`{"name":"sweetbites"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("zone AddSubdomain: %+v", resp)
+	}
+	cfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zt, _, ok := cfg.FindSite("sweetbites.dev.example.com")
+	if !ok || zt.Parent != "dev.example.com" || zt.ManagedBy != "api.dev.example.com" {
+		t.Fatalf("zone tenant: %+v", zt)
+	}
+
+	// List from manager only shows its tenants.
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:  1,
+		Op: sitemanage.OpListSubdomains,
+	})
+	if !resp.OK {
+		t.Fatalf("ListSubdomains: %+v", resp)
+	}
+	found := false
+	switch subs := resp.Result["subdomains"].(type) {
+	case []string:
+		for _, s := range subs {
+			if s == "bakingo.example.com" {
+				found = true
+			}
+			if s == "backoffice.example.com" {
+				t.Fatal("list must not include unmarked sibling")
+			}
+		}
+	case []any:
+		for _, s := range subs {
+			if s == "bakingo.example.com" {
+				found = true
+			}
+			if s == "backoffice.example.com" {
+				t.Fatal("list must not include unmarked sibling")
+			}
+		}
+	default:
+		t.Fatalf("unexpected subdomains type %T: %+v", resp.Result["subdomains"], resp.Result)
+	}
+	if !found {
+		t.Fatalf("list missing bakingo: %+v", resp.Result)
+	}
+
+	// SDK cannot set zone via AddSubdomain (zone always false on create).
+	if tenant.Zone {
+		t.Fatal("SDK must not create zones")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		c, err := net.Dial("unix", sock)
+		if err == nil {
+			_ = c.Close()
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("socket not accepting")
+}
+
+func TestPutSiteZone(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte(`
+version: 1
+panel:
+  port: 0
+sites:
+  - name: example.com
+    type: static
+    root: public
+  - name: staging.example.com
+    parent: example.com
+    type: static
+    root: public
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := config.OpenDB(filepath.Join(dir, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	srv := &Server{Account: &auth.Account{DB: db}, ConfigPath: cfgPath}
+
+	// Enable zone via handler internals (auth bypassed by calling after login would be heavier).
+	sitesMu.Lock()
+	cfg, err := srv.loadOrEmptyConfig()
+	if err != nil {
+		sitesMu.Unlock()
+		t.Fatal(err)
+	}
+	_, idx, ok := cfg.FindSite("staging.example.com")
+	if !ok {
+		sitesMu.Unlock()
+		t.Fatal("missing site")
+	}
+	cfg.Sites[idx].Zone = true
+	if err := cfg.Validate(); err != nil {
+		sitesMu.Unlock()
+		t.Fatal(err)
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		sitesMu.Unlock()
+		t.Fatal(err)
+	}
+	sitesMu.Unlock()
+
+	cfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _, _ := cfg.FindSite("staging.example.com")
+	if !st.Zone {
+		t.Fatal("zone not persisted")
+	}
+}

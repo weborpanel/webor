@@ -54,13 +54,19 @@ func (s *Server) handleListDatabases(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 404, "site not found")
 		return
 	}
+	viewed := site
 	pgSt, _ := s.postgresStatus()
 	mariaSt, _ := s.mariaDBStatus()
 	parentName := name
 	inherited := false
-	if p := strings.TrimSpace(site.Parent); p != "" {
+	if strings.TrimSpace(site.Parent) != "" {
 		inherited = true
-		parentName = strings.ToLower(p)
+		apex, err := cfg.UltimateApex(name)
+		if err != nil {
+			s.writeErr(w, 500, err.Error())
+			return
+		}
+		parentName = apex
 		parent, ok := findSite(cfg, parentName)
 		if !ok {
 			s.writeErr(w, 500, "parent site missing")
@@ -73,7 +79,12 @@ func (s *Server) handleListDatabases(w http.ResponseWriter, r *http.Request) {
 		// Never return passwords on list — only on create / rotate responses.
 		list = append(list, s.databaseView(parentName, db.ID, db.Engine, false))
 	}
-	children := cfg.ChildrenOf(parentName)
+	// Subdomain list is for the viewed site when it can have children (apex or zone).
+	subRoot := parentName
+	if viewed.CanHaveChildren() {
+		subRoot = strings.ToLower(strings.TrimSpace(viewed.Name))
+	}
+	children := cfg.ChildrenOf(subRoot)
 	childNames := make([]string, 0, len(children))
 	for _, c := range children {
 		childNames = append(childNames, c.Name)
@@ -398,8 +409,8 @@ func (s *Server) handleAddSubdomain(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 404, "parent site not found")
 		return
 	}
-	if strings.TrimSpace(parentSite.Parent) != "" {
-		s.writeErr(w, 400, "cannot add subdomain under a child site")
+	if !parentSite.CanHaveChildren() {
+		s.writeErr(w, 400, "cannot add subdomain under a child site (enable Zone on the parent first)")
 		return
 	}
 	if _, _, exists := cfg.FindSite(childName); exists {

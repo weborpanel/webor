@@ -61,6 +61,16 @@ type Site struct {
 	Cache     string         `yaml:"cache,omitempty"`
 	// HTTPS enables automatic TLS for this site when the panel is not force-disabling HTTPS.
 	HTTPS bool `yaml:"https,omitempty"`
+	// Maintenance serves a 503 maintenance page via Caddy (site-manage / panel).
+	Maintenance bool `yaml:"maintenance,omitempty"`
+	// MaintenanceMessage is an optional operator note surfaced in Status (not required in HTML).
+	MaintenanceMessage string `yaml:"maintenance_message,omitempty"`
+	// Disabled soft-disables the site: Caddy returns 503 and app units should be stopped.
+	Disabled bool `yaml:"disabled,omitempty"`
+	// Zone allows this site to be a parent of other sites even when it has a parent (dashboard only).
+	Zone bool `yaml:"zone,omitempty"`
+	// ManagedBy is the site-manage caller that created this tenant (empty = dashboard/YAML).
+	ManagedBy string `yaml:"managed_by,omitempty"`
 	Routes []SiteRoute `yaml:"routes,omitempty"` // path handlers (static files and/or apps)
 	Limits Limits      `yaml:"limits,omitempty"`
 	Cron    []CronJob    `yaml:"cron,omitempty"`
@@ -291,13 +301,34 @@ func (c *Config) Validate() error {
 	for i, s := range c.Sites {
 		parent := strings.ToLower(strings.TrimSpace(s.Parent))
 		if parent == "" {
+			if s.Zone {
+				return fmt.Errorf("sites[%d]: zone is only valid on a child of an apex site", i)
+			}
 			continue
 		}
-		if _, ok := byName[parent]; !ok {
+		ps, ok := byName[parent]
+		if !ok {
 			return fmt.Errorf("sites[%d].parent: unknown site %q", i, s.Parent)
 		}
-		if strings.TrimSpace(byName[parent].Parent) != "" {
-			return fmt.Errorf("sites[%d].parent: %q is itself a child site", i, s.Parent)
+		// Parent must be apex, or a zone (itself under apex only).
+		if pParent := strings.ToLower(strings.TrimSpace(ps.Parent)); pParent != "" {
+			if !ps.Zone {
+				return fmt.Errorf("sites[%d].parent: %q is itself a child site (mark it zone: true to allow children)", i, s.Parent)
+			}
+			if strings.TrimSpace(byName[pParent].Parent) != "" {
+				return fmt.Errorf("sites[%d].parent: zone %q must sit directly under an apex", i, s.Parent)
+			}
+		}
+		if s.Zone {
+			// Zones are one level under apex only (parent has empty parent).
+			if strings.TrimSpace(ps.Parent) != "" {
+				return fmt.Errorf("sites[%d]: zone sites must be direct children of an apex", i)
+			}
+		}
+		if mb := strings.ToLower(strings.TrimSpace(s.ManagedBy)); mb != "" {
+			if _, ok := byName[mb]; !ok {
+				return fmt.Errorf("sites[%d].managed_by: unknown site %q", i, s.ManagedBy)
+			}
 		}
 	}
 	seenPorts := map[int]string{}

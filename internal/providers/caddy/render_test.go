@@ -563,3 +563,49 @@ func fallbackFollowsFile(routes []map[string]any) bool {
 	}
 	return fileAt >= 0 && fallbackAt > fileAt
 }
+
+func TestRenderMaintenanceAndDisabled(t *testing.T) {
+	cfg, err := config.Parse([]byte(`
+version: 1
+panel:
+  port: 0
+sites:
+  - name: up.example.com
+    type: static
+    root: public
+  - name: maint.example.com
+    type: static
+    root: public
+    maintenance: true
+  - name: off.example.com
+    type: app
+    exec: ./bin/server
+    disabled: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := caddy.Render(cfg, caddy.RenderOptions{DisableHTTPS: true, HTTPListen: ":8080"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, "/srv/sites/up.example.com/public") {
+		t.Fatalf("live site missing file root: %s", s)
+	}
+	if strings.Contains(s, "unix/"+sites.AppSocket("off.example.com")) {
+		t.Fatal("disabled app should not reverse_proxy")
+	}
+	if !strings.Contains(s, "maint.example.com") || !strings.Contains(s, "Under maintenance") {
+		t.Fatalf("expected maintenance 503 body: %s", s)
+	}
+	if !strings.Contains(s, `"status_code": 503`) && !strings.Contains(s, `"status_code":503`) {
+		t.Fatalf("expected 503: %s", s)
+	}
+	if !strings.Contains(s, "Retry-After") {
+		t.Fatalf("expected Retry-After: %s", s)
+	}
+	if !strings.Contains(s, "off.example.com") {
+		t.Fatal("disabled site host should still be present for 503")
+	}
+}

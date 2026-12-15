@@ -65,6 +65,7 @@ func RenderHTTPBackendUnitWithNode(site config.Site, route config.SiteRoute, nod
 	fmt.Fprintf(&svc, "Environment=HOST=127.0.0.1\n")
 	fmt.Fprintf(&svc, "Environment=PORT=%d\n", route.Port)
 	fmt.Fprintf(&svc, "Environment=WBR_PORT=%d\n", route.Port)
+	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 	}

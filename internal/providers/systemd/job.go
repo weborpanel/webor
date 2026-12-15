@@ -47,6 +47,7 @@ func RenderJobUnitsWithNode(site config.Site, job config.Job, nodeBinOverride st
 	fmt.Fprintf(&svc, "User=%s\n", user)
 	fmt.Fprintf(&svc, "Group=%s\n", user)
 	fmt.Fprintf(&svc, "WorkingDirectory=%s\n", root)
+	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 	}

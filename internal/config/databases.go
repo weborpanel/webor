@@ -87,6 +87,41 @@ func (c *Config) ChildrenOf(parentName string) []Site {
 	return out
 }
 
+// UltimateApex walks Parent links until an apex site (empty parent).
+func (c *Config) UltimateApex(domain string) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("no config")
+	}
+	seen := map[string]struct{}{}
+	cur := strings.ToLower(strings.TrimSpace(domain))
+	for {
+		if cur == "" {
+			return "", fmt.Errorf("site not found")
+		}
+		if _, ok := seen[cur]; ok {
+			return "", fmt.Errorf("parent cycle at %q", cur)
+		}
+		seen[cur] = struct{}{}
+		site, _, ok := c.FindSite(cur)
+		if !ok {
+			return "", fmt.Errorf("site not found")
+		}
+		p := strings.ToLower(strings.TrimSpace(site.Parent))
+		if p == "" {
+			return cur, nil
+		}
+		cur = p
+	}
+}
+
+// CanHaveChildren reports whether site may be used as Parent (apex or zone).
+func (s Site) CanHaveChildren() bool {
+	if strings.TrimSpace(s.Parent) == "" {
+		return true
+	}
+	return s.Zone
+}
+
 // FindSite returns a site by name.
 func (c *Config) FindSite(name string) (Site, int, bool) {
 	want := strings.ToLower(strings.TrimSpace(name))

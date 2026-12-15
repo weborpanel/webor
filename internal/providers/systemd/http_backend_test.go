@@ -36,6 +36,7 @@ func TestRenderHTTPBackendUnit(t *testing.T) {
 		"Environment=PORT=20017",
 		"Environment=WBR_PORT=20017",
 		"Environment=HOST=127.0.0.1",
+		"Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock",
 		"User=wbr_example_com",
 		"WorkingDirectory=" + apiRoot,
 		"RuntimeDirectory=webor/sites/example.com",

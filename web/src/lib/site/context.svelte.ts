@@ -14,6 +14,8 @@ export class SiteState {
 	isApp = $derived(this.type === 'app');
 	parent = $derived(this.site?.parent || '');
 	isChild = $derived(!!this.parent);
+	zone = $derived(!!this.site?.zone);
+	canHaveChildren = $derived(!this.isChild || this.zone);
 	root = $derived(this.site?.root || 'public');
 	https = $derived(!!this.site?.https);
 	socketProxy = $derived(!!this.site?.socket_proxy);
@@ -40,6 +42,10 @@ export class SiteState {
 
 	setHttps(on: boolean) {
 		if (this.site) this.site = { ...this.site, https: on };
+	}
+
+	setZone(on: boolean) {
+		if (this.site) this.site = { ...this.site, zone: on };
 	}
 
 	/** API path for this site, e.g. path('/logs') → /api/sites/example.com/logs */

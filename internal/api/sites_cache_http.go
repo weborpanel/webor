@@ -40,9 +40,14 @@ func (s *Server) handleGetCache(w http.ResponseWriter, r *http.Request) {
 	}
 	parentName := name
 	inherited := false
-	if p := strings.TrimSpace(site.Parent); p != "" {
+	if strings.TrimSpace(site.Parent) != "" {
 		inherited = true
-		parentName = strings.ToLower(p)
+		apex, err := cfg.UltimateApex(name)
+		if err != nil {
+			s.writeErr(w, 500, err.Error())
+			return
+		}
+		parentName = apex
 		parent, ok := findSite(cfg, parentName)
 		if !ok {
 			s.writeErr(w, 500, "parent site missing")

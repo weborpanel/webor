@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -103,6 +104,10 @@ func Render(cfg *config.Config, opt RenderOptions) ([]byte, error) {
 			for _, h := range hosts {
 				loggerNames[h] = loggerID
 			}
+		}
+		if site.Maintenance || site.Disabled {
+			routes = append(routes, maintenanceRoute(hosts, site))
+			continue
 		}
 		switch site.Type {
 		case config.SiteTypeStatic:
@@ -301,6 +306,64 @@ func accessLoggerID(domain string) string {
 		out = "site"
 	}
 	return "site_" + out
+}
+
+// maintenanceHTML is the built-in page when a site is in maintenance or soft-disabled
+// and errors/maintenance.html is missing.
+const maintenanceHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maintenance</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #0f1419;
+    color: #e7eef3;
+    font-family: system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 28rem; padding: 2rem; }
+  h1 { margin: 0 0 0.5rem; font-size: 1.25rem; font-weight: 600; }
+  p { margin: 0; line-height: 1.5; color: #b7c4ce; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Under maintenance</h1>
+  <p>This site is temporarily unavailable. Please try again later.</p>
+</main>
+</body>
+</html>
+`
+
+// maintenanceRoute returns an early host match that always responds 503.
+// Body prefers errors/maintenance.html at render time; otherwise built-in HTML.
+func maintenanceRoute(hosts []string, site config.Site) map[string]any {
+	body := maintenanceHTML
+	path := filepath.Join(sites.Errors(site.Name), "maintenance.html")
+	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+		body = string(raw)
+	}
+	retry := "3600"
+	if site.Disabled && !site.Maintenance {
+		retry = "86400"
+	}
+	return map[string]any{
+		"match": []map[string]any{{"host": append([]string(nil), hosts...)}},
+		"handle": []map[string]any{{
+			"handler":     "static_response",
+			"status_code": 503,
+			"headers": map[string][]string{
+				"Content-Type": {"text/html; charset=utf-8"},
+				"Retry-After":  {retry},
+			},
+			"body": body,
+		}},
+	}
 }
 
 // proxyErrorHTML is the built-in page when a proxied site has no errors/50x.html.

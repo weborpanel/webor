@@ -34,6 +34,10 @@ sites:
     exec: ./bin/server
     socket_activation: true
     idle_timeout: 15m
+    # maintenance: true           # Caddy 503; site-manage SetMaintenance / panel
+    # disabled: true              # soft-offline; site-manage SetEnabled(false)
+    # zone: true                  # dashboard only — allow children under this hostname
+    # managed_by: api.example.com # set by site-manage AddSubdomain (SDK tenants)
     cron:
       - name: seed
         # schedule optional — omit for Run once only (seed/migrate)
@@ -65,6 +69,10 @@ sites:
 - **Limits:** panel Settings offers presets for memory, CPU, and disk, plus an upload size (No limit, or 64M / 256M / 1G / 5G, or any custom size such as `2G`). Disk default for new sites is `10M`; disk presets run through `10G`. Upload size defaults to no cap. Changing memory or CPU rewrites site units (routine helper op, no approval).
 - **Persist:** `routes[].persist` (and `cron` / `jobs` `persist`) lists directories deploy must not overwrite or delete, relative to that deploy root. Example: `uploads`. Edit route folders under Serving paths → Settings.
 - **HTTPS:** `https: true` is set by the panel after a green DNS checklist, not by hand-editing on a live box unless you know you will reload Caddy.
+- **Maintenance / disabled:** `maintenance: true` or `disabled: true` makes Caddy answer **503** with `Retry-After` (body from `errors/maintenance.html` when present). Set from the panel or the site-manage socket (see below), not by hand on a live box unless you reload Caddy.
+- **Zones:** `zone: true` (dashboard / Domains UI only; SDK never sets it) lets a child of an apex host its own children (e.g. `api.dev.example.com` under `dev.example.com`). Zones sit one level under apex. Children still inherit databases/cache from the ultimate apex.
+- **managed_by:** stamped by site-manage `AddSubdomain` to the creating site. Empty means dashboard/YAML-created. SDK may mutate only itself or sites with `managed_by` equal to the caller under its zone root.
+- **Site-manage socket:** `webor` listens on `/run/webor/site-manage.sock` (override `-site-manage-socket`, or `-` to disable). Auth is `SO_PEERCRED`. Create tenants under the caller’s zone root; manage ops accept optional `site` for a managed tenant. SDKs: [`weborpanel/webor-go`](https://github.com/weborpanel/webor-go), [`@weborpanel/sdk`](https://github.com/weborpanel/sdk). Not exposed: zones, unmarked siblings, delete-with-data, tokens, backups, package installs, panel listen, approvals.
 - **Backups:** repository credentials and schedule live in helper state / secrets, not as a full dump in this YAML sketch. Configure from Panel → Backups. Optional `backup.include_logs: true` stages site `logs/` and `/var/log/webor` (default off).
 - **Logs:** site streams live under `/srv/sites/<domain>/logs/`; backup runs under `/var/log/webor/backup.log`. `limits.log_max` is the active-file size threshold for rotation (see site Logs and the run log on Backups).
 - **Routes** (`routes:` — static files and/or app processes) are managed from **Serving paths**; app units bind `PORT`/`HOST` injected by Webor. See [routes plan](plans/routes-and-deploy-targets.md).
@@ -74,3 +82,4 @@ sites:
 - [install.md](install.md) — first boot and day-2 ops
 - [dns-https.md](dns-https.md) — when to flip `https`
 - [troubleshooting.md](troubleshooting.md) — when reconcile or units misbehave
+- [threat-model.md](threat-model.md) — site-manage trust boundary

@@ -69,6 +69,7 @@ func (s *Server) MountSites(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/system/log-files", s.handleListHostLogFiles)
 	mux.HandleFunc("GET /api/system/log-files/{file}", s.handleReadHostLogFile)
 	mux.HandleFunc("GET /api/sites/{name}/resources", s.handleSiteResources)
+	mux.HandleFunc("PUT /api/sites/{name}/zone", s.handlePutSiteZone)
 	mux.HandleFunc("POST /api/sites/{name}/deploy", s.handleDeployBinary)
 	mux.HandleFunc("POST /api/sites/{name}/deploy/git", s.handleDeployGit)
 	mux.HandleFunc("POST /api/sites/{name}/deploy-zip", s.handleDeployAppZip)
@@ -183,6 +184,8 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 		Type           string            `json:"type"`
 		Root           string            `json:"root"`
 		Parent         string            `json:"parent,omitempty"`
+		Zone           bool              `json:"zone,omitempty"`
+		ManagedBy      string            `json:"managed_by,omitempty"`
 		Exec           string            `json:"exec,omitempty"`
 		Database       string            `json:"database,omitempty"` // legacy: first engine
 		Databases      []dbView          `json:"databases,omitempty"`
@@ -206,6 +209,8 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 			Type:        site.Type,
 			Root:        root,
 			Parent:      site.Parent,
+			Zone:        site.Zone,
+			ManagedBy:   site.ManagedBy,
 			Exec:        site.Exec,
 			Cache:       site.Cache,
 			HTTPS:       site.HTTPS,
@@ -225,7 +230,7 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 		if len(site.Databases) > 0 {
 			v.Database = site.Databases[0].Engine
 		}
-		if strings.TrimSpace(site.Parent) == "" {
+		if site.CanHaveChildren() {
 			v.SubdomainCount = len(cfg.ChildrenOf(site.Name))
 		}
 		for i := range site.Routes {
@@ -441,6 +446,60 @@ func (s *Server) handleSiteHTTPS(w http.ResponseWriter, r *http.Request) {
 		"https":         body.Enable,
 		"disable_https": s.DisableHTTPS,
 	})
+}
+
+func (s *Server) handlePutSiteZone(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
+	var body struct {
+		Zone bool `json:"zone"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		s.writeErr(w, 400, "invalid json")
+		return
+	}
+	sitesMu.Lock()
+	defer sitesMu.Unlock()
+	cfg, err := s.loadOrEmptyConfig()
+	if err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	site, idx, ok := cfg.FindSite(name)
+	if !ok {
+		s.writeErr(w, 404, "site not found")
+		return
+	}
+	if body.Zone {
+		parent := strings.ToLower(strings.TrimSpace(site.Parent))
+		if parent == "" {
+			s.writeErr(w, 400, "zone is only valid on a child of an apex site")
+			return
+		}
+		ps, _, ok := cfg.FindSite(parent)
+		if !ok || strings.TrimSpace(ps.Parent) != "" {
+			s.writeErr(w, 400, "zone sites must be direct children of an apex")
+			return
+		}
+		if len(cfg.ChildrenOf(name)) > 0 && !site.Zone {
+			// enabling zone under a site that somehow already has children is fine
+		}
+	} else if site.Zone && len(cfg.ChildrenOf(name)) > 0 {
+		s.writeErr(w, 400, "remove child sites before disabling zone")
+		return
+	}
+	cfg.Sites[idx].Zone = body.Zone
+	if err := cfg.Validate(); err != nil {
+		s.writeErr(w, 400, err.Error())
+		return
+	}
+	if err := config.Save(s.configPath(), cfg); err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"ok": true, "zone": body.Zone})
 }
 
 func (s *Server) handleDeleteSite(w http.ResponseWriter, r *http.Request) {

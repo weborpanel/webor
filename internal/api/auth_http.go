@@ -47,6 +47,10 @@ type Server struct {
 	// StateDir holds SQLite state and database secrets (default /var/lib/webor).
 	StateDir string
 
+	// SiteManageSocket is the site-local manage Unix socket path.
+	// Empty uses the default; "-" disables the listener (see cmd/webor).
+	SiteManageSocket string
+
 	// Sampler records host/site usage history; nil disables live CPU in
 	// /api/overview (graphs still read whatever is stored).
 	Sampler *metrics.Sampler

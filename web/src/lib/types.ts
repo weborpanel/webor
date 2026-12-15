@@ -67,6 +67,8 @@ export type SiteConfig = {
 	cron?: string[];
 	jobs?: string[];
 	parent?: string;
+	zone?: boolean;
+	managed_by?: string;
 	cache?: string;
 	databases?: { id?: string; engine?: string }[];
 	subdomain_count?: number;

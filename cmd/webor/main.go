@@ -18,6 +18,7 @@ import (
 	"github.com/weborpanel/webor/internal/helper"
 	"github.com/weborpanel/webor/internal/ipc"
 	"github.com/weborpanel/webor/internal/metrics"
+	"github.com/weborpanel/webor/internal/sitemanage"
 	"github.com/weborpanel/webor/internal/ui"
 	"github.com/weborpanel/webor/internal/version"
 )
@@ -31,6 +32,7 @@ func main() {
 	httpListen := flag.String("http-listen", ":8080", "shared site HTTP listen for rendered Caddy config")
 	disableHTTPS := flag.Bool("disable-https", true, "disable automatic HTTPS in rendered Caddy config (lab default)")
 	helperSocket := flag.String("helper-socket", ipc.DefaultSocketPath, "webor-helper Unix socket (empty = in-process Ops)")
+	siteManageSocket := flag.String("site-manage-socket", sitemanage.DefaultSocketPath, "site-manage Unix socket (\"-\" to disable)")
 	setupToken := flag.String("setup-token", "", "seed first-run setup token (installer); ignored if admin exists")
 	tlsCert := flag.String("tls-cert", "", "optional TLS certificate for first-run HTTPS")
 	tlsKey := flag.String("tls-key", "", "optional TLS private key for first-run HTTPS")
@@ -110,8 +112,9 @@ func main() {
 		CaddyConfigPath: *caddyJSON,
 		HTTPListen:      *httpListen,
 		DisableHTTPS:    *disableHTTPS,
-		PanelListen:     *listen,
-		StateDir:        *stateDir,
+		PanelListen:      *listen,
+		StateDir:         *stateDir,
+		SiteManageSocket: *siteManageSocket,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +135,14 @@ func main() {
 	srv.MountUpdate(mux)
 	mux.Handle("/", ui.Handler())
 
-	log.Printf("webor %s listening on %s (state=%s config=%s helper=%s)", version.Version, *listen, *stateDir, *configPath, srv.HelperSocket)
+	if strings.TrimSpace(*siteManageSocket) != "-" {
+		if _, err := srv.StartSiteManage(*siteManageSocket); err != nil {
+			fmt.Fprintln(os.Stderr, "site-manage:", err)
+			os.Exit(1)
+		}
+	}
+
+	log.Printf("webor %s listening on %s (state=%s config=%s helper=%s site-manage=%s)", version.Version, *listen, *stateDir, *configPath, srv.HelperSocket, *siteManageSocket)
 	if *tlsCert != "" && *tlsKey != "" {
 		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 		server := &http.Server{Addr: *listen, Handler: mux, TLSConfig: cfg}

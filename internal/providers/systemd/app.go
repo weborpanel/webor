@@ -197,6 +197,7 @@ func RenderAppUnits(site config.Site) (AppUnits, error) {
 		fmt.Fprintf(&backend, "Group=%s\n", user)
 		fmt.Fprintf(&backend, "WorkingDirectory=%s\n", root)
 		fmt.Fprintf(&backend, "Environment=WBR_SOCK=%s\n", backendSock)
+		fmt.Fprintf(&backend, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
 		if appExec.PathEnv != "" {
 			fmt.Fprintf(&backend, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 		}
@@ -238,6 +239,7 @@ func RenderAppUnits(site config.Site) (AppUnits, error) {
 	fmt.Fprintf(&svc, "User=%s\n", user)
 	fmt.Fprintf(&svc, "Group=%s\n", user)
 	fmt.Fprintf(&svc, "WorkingDirectory=%s\n", root)
+	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=/run/webor/site-manage.sock\n")
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
 	}

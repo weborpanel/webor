@@ -92,6 +92,20 @@ Ship public beta when:
 3. Private reporting path exists ([SECURITY.md](../SECURITY.md)).
 4. Operators have install, DNS/HTTPS, config, and troubleshooting docs.
 
+## Site-manage socket (site apps)
+
+Site workloads may call a **narrow** local API on `/run/webor/site-manage.sock` (peercred → site uid → domain). This is intentionally not the helper socket and not an admin session.
+
+| Allowed | Denied |
+| --- | --- |
+| Self + sites with `managed_by` = caller under the caller’s zone root | Unmarked dashboard siblings (empty `managed_by`) |
+| `AddSubdomain` under zone root (stamps `managed_by`, never `zone`) | Creating/promoting zones (`zone: true` is dashboard-only) |
+| Own/managed DNS/HTTPS, cron/process, SetSecret, TailLogs | Delete-with-data, tokens, backups, package installs, panel listen, approvals, helper IPC |
+
+**Zone roots:** apex for managers under apex; a `zone: true` site (or its child managers) for sandboxes like `*.dev.example.com`. Zones are one level under apex.
+
+Mutations are audited as `site-manage.<Op>` with actor = site Linux username. A compromised manager can hurt **itself and its own tenants**, not unmarked siblings or host admin.
+
 ## Follow-ups (post-beta)
 
 - Split helper/panel databases
@@ -99,3 +113,4 @@ Ship public beta when:
 - Approval class for firewall rule changes when/if automated (panel listen lock/unlock already shipped; public unlock is root CLI or Disable Panel access)
 - Remote audit sink
 - Expand fuzzing on IPC validators
+- Rate-limit AddSubdomain / SetSecret on site-manage; optional hostname allowlists per apex
