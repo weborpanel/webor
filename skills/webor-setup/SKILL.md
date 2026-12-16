@@ -43,3 +43,17 @@ weborc apply
 If they stop the wait, they resume with `weborc apply --resume <id>`.
 
 Exit codes: 2 invalid manifest, 3 not logged in, 4 no container runtime, 10 expired, 11 denied, 12 plan changed, 13 pending. A GitHub job that still needs approval exits 13 immediately.
+
+## Apps that create customer hostnames
+
+Do not write one manifest site per customer. A site process on the VPS can open hostnames under its zone through the site-manage Unix socket. The panel checks the Linux user (`SO_PEERCRED`). There is no token in the app.
+
+- Socket: `/run/webor/panel/site-manage.sock`, or `WEBOR_MANAGE_SOCKET` in the site unit.
+- Node: `@weborpanel/sdk`. Go: `github.com/weborpanel/webor-go`.
+- `addSubdomain(name, "proxy")` sends that whole hostname to this app. The app reads `Host` (Caddy also sets `X-Forwarded-Host`).
+- `addSubdomain(name)` or `serve: "static"` serves Caddy files from that hostname's `public/`.
+- New hostnames are created with HTTPS on. The SDK cannot turn HTTPS off.
+- Maintenance and disable are different. Maintenance returns 503 with `maintenance_message` and leaves processes running. Disable returns a different 503 ("Site disabled") and stops the site's jobs.
+- The app may change only itself and hostnames it created (`managed_by`). It cannot create zones.
+
+Leave these in the panel, not the SDK: turning HTTPS off, one route, cron, processes, secrets, and log files. A proxy hostname has no process of its own, so a secret file written for it is never loaded. Customer data stays in the parent app.

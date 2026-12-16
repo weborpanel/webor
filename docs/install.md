@@ -6,14 +6,14 @@ AlmaLinux 9 notes: install Caddy to `/usr/bin/caddy` (or use the public bootstra
 
 ## Quick path (public bootstrap)
 
-Bootstrap defaults to the **beta** channel until a real stable `v0.1.0` ships.
+Bootstrap defaults to the **stable** channel.
 
 ```bash
 curl -fsSL https://webor.dev/install | sudo bash
 # no PTR / lab:
 curl -fsSL https://webor.dev/install | sudo bash -s -- --skip-ptr
-# explicit stable (only after v0.1.0 — pass --channel after bash -s):
-curl -fsSL https://webor.dev/install | sudo bash -s -- --channel stable
+# beta channel (flag after bash -s — env vars before curl do not reach sudo):
+curl -fsSL https://webor.dev/install | sudo bash -s -- --channel beta
 ```
 
 Releases: [guides/release-github.md](guides/release-github.md).
