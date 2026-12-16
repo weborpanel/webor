@@ -177,6 +177,14 @@ sites:
 	if resp.OK || !strings.Contains(resp.Error, "unknown op") {
 		t.Fatalf("SDK process: %+v", resp)
 	}
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   "SetSecret",
+		Args: json.RawMessage(`{"site":"cakes.example.com","key":"APP_TOKEN","value":"x"}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "unknown op") {
+		t.Fatalf("SDK secret: %+v", resp)
+	}
 	srv.DisableHTTPS = true
 
 	// Proxy tenant: whole host → manager API port, no local unit.

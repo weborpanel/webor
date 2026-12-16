@@ -23,7 +23,6 @@ const (
 	OpListSubdomains = "ListSubdomains"
 	OpDNSCheck       = "DNSCheck"
 	OpSetHTTPS       = "SetHTTPS"
-	OpSetSecret      = "SetSecret"
 )
 
 // Request is one JSON line/object from a site app.

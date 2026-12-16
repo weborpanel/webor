@@ -100,7 +100,7 @@ Site workloads may call a **narrow** local API on `/run/webor/panel/site-manage.
 | --- | --- |
 | Self + sites with `managed_by` = caller under the caller’s zone root | Unmarked dashboard siblings (empty `managed_by`) |
 | `AddSubdomain` under zone root (stamps `managed_by`, never `zone`) | Creating/promoting zones (`zone: true` is dashboard-only) |
-| Own/managed DNS, enable HTTPS, whole-site enable/disable, SetSecret | Disable HTTPS, per-route changes, cron, processes, site logs, delete-with-data, tokens, backups, package installs, panel listen, approvals, helper IPC |
+| Own/managed DNS, enable HTTPS, whole-site enable/disable | Disable HTTPS, per-route changes, cron, processes, site logs, secrets, delete-with-data, tokens, backups, package installs, panel listen, approvals, helper IPC |
 
 **Zone roots:** apex for managers under apex; a `zone: true` site (or its child managers) for sandboxes like `*.dev.example.com`. Zones are one level under apex.
 
@@ -113,4 +113,4 @@ Mutations are audited as `site-manage.<Op>` with actor = site Linux username. A 
 - Approval class for firewall rule changes when/if automated (panel listen lock/unlock already shipped; public unlock is root CLI or Disable Panel access)
 - Remote audit sink
 - Expand fuzzing on IPC validators
-- Rate-limit AddSubdomain / SetSecret on site-manage; optional hostname allowlists per apex
+- Rate-limit AddSubdomain on site-manage; optional hostname allowlists per apex

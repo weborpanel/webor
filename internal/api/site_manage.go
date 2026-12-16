@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -62,8 +61,6 @@ func (s *Server) handleSiteManage(domain, username string, req sitemanage.Reques
 		resp = s.smDNSCheck(domain, req.Args)
 	case sitemanage.OpSetHTTPS:
 		resp = s.smSetHTTPS(domain, username, req.Args)
-	case sitemanage.OpSetSecret:
-		resp = s.smSetSecret(domain, username, req.Args)
 	default:
 		resp = sitemanage.Response{OK: false, Error: "unknown op: " + req.Op}
 	}
@@ -497,46 +494,4 @@ func (s *Server) smSetHTTPS(caller, username string, raw json.RawMessage) sitema
 	}
 	s.smAudit(username, sitemanage.OpSetHTTPS, args, "ok")
 	return sitemanage.Response{OK: true, Result: map[string]any{"https": args.Enabled}}
-}
-
-func (s *Server) smSetSecret(caller, username string, raw json.RawMessage) sitemanage.Response {
-	var args struct {
-		Site  string `json:"site"`
-		Key   string `json:"key"`
-		Value string `json:"value"`
-	}
-	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.Key) == "" || args.Value == "" {
-		return sitemanage.Response{OK: false, Error: "key and value are required"}
-	}
-	target := smTarget(caller, raw)
-	sitesMu.Lock()
-	cfg, err := s.loadOrEmptyConfig()
-	sitesMu.Unlock()
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	if err := sitemanage.CanManage(cfg, caller, target); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	path := s.secretPath(target)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	existing, _ := s.secretNames(target)
-	for _, k := range existing {
-		if k == args.Key {
-			s.smAudit(username, sitemanage.OpSetSecret, map[string]any{"site": target, "key": args.Key}, "exists")
-			return sitemanage.Response{OK: true, Result: map[string]any{"updated": true}}
-		}
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	defer f.Close()
-	if _, err := fmt.Fprintf(f, "%s=%s\n", args.Key, args.Value); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	s.smAudit(username, sitemanage.OpSetSecret, map[string]any{"site": target, "key": args.Key}, "ok")
-	return sitemanage.Response{OK: true, Result: map[string]any{"ok": true}}
 }
