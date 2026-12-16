@@ -49,7 +49,8 @@ Exit codes: 2 invalid manifest, 3 not logged in, 4 no container runtime, 10 expi
 Do not write one manifest site per customer. A site process on the VPS can open hostnames under its zone through the site-manage Unix socket. The panel checks the Linux user (`SO_PEERCRED`). There is no token in the app.
 
 - Socket: `/run/webor/panel/site-manage.sock`, or `WEBOR_MANAGE_SOCKET` in the site unit.
-- Node: `@weborpanel/sdk`. Go: `github.com/weborpanel/webor-go`.
+- Node: `@weborpanel/sdk`. Method reference: https://webor.dev/docs/sdk/node/
+- Go: `github.com/weborpanel/webor-go`. Method reference: https://webor.dev/docs/sdk/go/
 - `addSubdomain(name, "proxy")` sends that whole hostname to this app. The app reads `Host` (Caddy also sets `X-Forwarded-Host`).
 - `addSubdomain(name)` or `serve: "static"` serves Caddy files from that hostname's `public/`.
 - New hostnames are created with HTTPS on. The SDK cannot turn HTTPS off.

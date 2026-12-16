@@ -13,7 +13,7 @@ The caller may change only itself and sites it created (`managed_by` equals the 
 
 New hostnames are created with HTTPS on, unless the panel was started with `-disable-https`.
 
-Node: [`@weborpanel/sdk`](https://www.npmjs.com/package/@weborpanel/sdk). Go: [`github.com/weborpanel/webor-go`](https://github.com/weborpanel/webor-go).
+Node: [`@weborpanel/sdk`](https://webor.dev/docs/sdk/node/). Go: [`github.com/weborpanel/webor-go`](https://webor.dev/docs/sdk/go/).
 
 ```js
 import { client } from '@weborpanel/sdk'
