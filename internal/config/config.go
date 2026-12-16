@@ -63,7 +63,8 @@ type Site struct {
 	HTTPS bool `yaml:"https,omitempty"`
 	// Maintenance serves a 503 maintenance page via Caddy (site-manage / panel).
 	Maintenance bool `yaml:"maintenance,omitempty"`
-	// MaintenanceMessage is an optional operator note surfaced in Status (not required in HTML).
+	// MaintenanceMessage is shown on the built-in maintenance page. A custom
+	// errors/maintenance.html replaces that page. Disable does not use this text.
 	MaintenanceMessage string `yaml:"maintenance_message,omitempty"`
 	// Disabled soft-disables the site: Caddy returns 503 and app units should be stopped.
 	Disabled bool `yaml:"disabled,omitempty"`

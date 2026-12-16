@@ -12,9 +12,7 @@ import (
 	"github.com/weborpanel/webor/internal/audit"
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/dnscheck"
-	"github.com/weborpanel/webor/internal/logging"
 	"github.com/weborpanel/webor/internal/sitemanage"
-	"github.com/weborpanel/webor/internal/sites"
 )
 
 // StartSiteManage starts the peercred site-manage Unix socket in the background.
@@ -64,24 +62,8 @@ func (s *Server) handleSiteManage(domain, username string, req sitemanage.Reques
 		resp = s.smDNSCheck(domain, req.Args)
 	case sitemanage.OpSetHTTPS:
 		resp = s.smSetHTTPS(domain, username, req.Args)
-	case sitemanage.OpCronEnable:
-		resp = s.smCronToggle(domain, username, req.Args, true)
-	case sitemanage.OpCronDisable:
-		resp = s.smCronToggle(domain, username, req.Args, false)
-	case sitemanage.OpCronStatus:
-		resp = s.smCronStatus(domain, req.Args)
-	case sitemanage.OpProcessStart:
-		resp = s.smProcessAction(domain, username, req.Args, "start")
-	case sitemanage.OpProcessStop:
-		resp = s.smProcessAction(domain, username, req.Args, "stop")
-	case sitemanage.OpProcessRestart:
-		resp = s.smProcessAction(domain, username, req.Args, "restart")
-	case sitemanage.OpProcessStatus:
-		resp = s.smProcessAction(domain, username, req.Args, "status")
 	case sitemanage.OpSetSecret:
 		resp = s.smSetSecret(domain, username, req.Args)
-	case sitemanage.OpTailLogs:
-		resp = s.smTailLogs(domain, req.Args)
 	default:
 		resp = sitemanage.Response{OK: false, Error: "unknown op: " + req.Op}
 	}
@@ -208,8 +190,10 @@ func (s *Server) smSetEnabled(caller, username string, raw json.RawMessage) site
 		Route   string `json:"route"`
 	}
 	_ = json.Unmarshal(raw, &args)
+	if strings.TrimSpace(args.Route) != "" {
+		return sitemanage.Response{OK: false, Error: "change a route from the panel"}
+	}
 	target := smTarget(caller, raw)
-	routeName := strings.ToLower(strings.TrimSpace(args.Route))
 
 	sitesMu.Lock()
 	defer sitesMu.Unlock()
@@ -224,29 +208,13 @@ func (s *Server) smSetEnabled(caller, username string, raw json.RawMessage) site
 	if !ok {
 		return sitemanage.Response{OK: false, Error: "site not found"}
 	}
-
-	if routeName != "" {
-		found := false
-		for i := range cfg.Sites[idx].Routes {
-			if strings.EqualFold(cfg.Sites[idx].Routes[i].Name, routeName) {
-				cfg.Sites[idx].Routes[i].Enabled = args.Enabled
-				found = true
-				break
-			}
-		}
-		if !found {
-			return sitemanage.Response{OK: false, Error: "route not found"}
-		}
-	} else {
-		cfg.Sites[idx].Disabled = !args.Enabled
-	}
+	cfg.Sites[idx].Disabled = !args.Enabled
 	if err := config.Save(s.configPath(), cfg); err != nil {
 		return sitemanage.Response{OK: false, Error: err.Error()}
 	}
 	out := map[string]any{
 		"site":     target,
 		"enabled":  args.Enabled,
-		"route":    routeName,
 		"disabled": cfg.Sites[idx].Disabled,
 	}
 	if err := s.applyCaddy(cfg); err != nil {
@@ -256,7 +224,7 @@ func (s *Server) smSetEnabled(caller, username string, raw json.RawMessage) site
 		s.smAudit(username, sitemanage.OpSetEnabled, args, "ok")
 	}
 
-	if routeName == "" && !args.Enabled {
+	if !args.Enabled {
 		for _, job := range site.Jobs {
 			_ = s.stopJob(target, job.Name)
 		}
@@ -322,7 +290,7 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 		Parent:    zoneRoot,
 		ManagedBy: caller,
 		Type:      config.SiteTypeStatic,
-		HTTPS:     callerSite.HTTPS,
+		HTTPS:     !s.DisableHTTPS,
 		Limits:    config.Limits{DiskQuota: config.DefaultDiskQuota},
 	}
 	switch serve {
@@ -361,6 +329,7 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 		"parent":     zoneRoot,
 		"managed_by": caller,
 		"serve":      serve,
+		"https":      child.HTTPS,
 	}
 	if serve == "static" {
 		out["root"] = "public"
@@ -479,6 +448,9 @@ func (s *Server) smSetHTTPS(caller, username string, raw json.RawMessage) sitema
 		Enabled bool   `json:"enabled"`
 	}
 	_ = json.Unmarshal(raw, &args)
+	if !args.Enabled {
+		return sitemanage.Response{OK: false, Error: "disable HTTPS from the panel"}
+	}
 	target := smTarget(caller, raw)
 	if s.DisableHTTPS && args.Enabled {
 		return sitemanage.Response{OK: false, Error: "panel started with HTTPS disabled (lab mode)"}
@@ -527,150 +499,6 @@ func (s *Server) smSetHTTPS(caller, username string, raw json.RawMessage) sitema
 	return sitemanage.Response{OK: true, Result: map[string]any{"https": args.Enabled}}
 }
 
-func (s *Server) smCronToggle(caller, username string, raw json.RawMessage, enable bool) sitemanage.Response {
-	var args struct {
-		Site string `json:"site"`
-		Job  string `json:"job"`
-	}
-	_ = json.Unmarshal(raw, &args)
-	target := smTarget(caller, raw)
-	jobName := strings.TrimSpace(args.Job)
-	if jobName == "" {
-		return sitemanage.Response{OK: false, Error: "job is required"}
-	}
-	sitesMu.Lock()
-	cfg, err := s.loadOrEmptyConfig()
-	sitesMu.Unlock()
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	if err := sitemanage.CanManage(cfg, caller, target); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	site, _, ok := cfg.FindSite(target)
-	if !ok {
-		return sitemanage.Response{OK: false, Error: "site not found"}
-	}
-	job, _, ok := site.FindCron(jobName)
-	if !ok {
-		return sitemanage.Response{OK: false, Error: "cron job not found"}
-	}
-	op := sitemanage.OpCronDisable
-	if enable {
-		op = sitemanage.OpCronEnable
-		if strings.TrimSpace(job.Schedule) == "" {
-			return sitemanage.Response{OK: false, Error: "set a schedule before enabling the timer"}
-		}
-		if err := s.enableCronTimer(site, job); err != nil {
-			return sitemanage.Response{OK: false, Error: err.Error()}
-		}
-	} else {
-		if err := s.disableCronTimer(target, job.Name); err != nil {
-			return sitemanage.Response{OK: false, Error: err.Error()}
-		}
-	}
-	st, _ := s.cronStatus(target, job.Name)
-	s.smAudit(username, op, args, "ok")
-	out := map[string]any{"site": target, "job": job.Name}
-	if st != nil {
-		out["timer_active"] = st.TimerActive
-		out["failed"] = st.Failed
-		out["last_result"] = st.LastResult
-	}
-	return sitemanage.Response{OK: true, Result: out}
-}
-
-func (s *Server) smCronStatus(caller string, raw json.RawMessage) sitemanage.Response {
-	var args struct {
-		Site string `json:"site"`
-		Job  string `json:"job"`
-	}
-	_ = json.Unmarshal(raw, &args)
-	target := smTarget(caller, raw)
-	jobName := strings.TrimSpace(args.Job)
-	if jobName == "" {
-		return sitemanage.Response{OK: false, Error: "job is required"}
-	}
-	sitesMu.Lock()
-	cfg, err := s.loadOrEmptyConfig()
-	sitesMu.Unlock()
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	if err := sitemanage.CanManage(cfg, caller, target); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	st, err := s.cronStatus(target, jobName)
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	out := map[string]any{"site": target, "job": jobName}
-	if st != nil {
-		out["timer_active"] = st.TimerActive
-		out["failed"] = st.Failed
-		out["last_result"] = st.LastResult
-	}
-	return sitemanage.Response{OK: true, Result: out}
-}
-
-func (s *Server) smProcessAction(caller, username string, raw json.RawMessage, action string) sitemanage.Response {
-	var args struct {
-		Site string `json:"site"`
-		Job  string `json:"job"`
-	}
-	_ = json.Unmarshal(raw, &args)
-	target := smTarget(caller, raw)
-	jobName := strings.TrimSpace(args.Job)
-	if jobName == "" {
-		return sitemanage.Response{OK: false, Error: "job is required"}
-	}
-	sitesMu.Lock()
-	cfg, err := s.loadOrEmptyConfig()
-	sitesMu.Unlock()
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	if err := sitemanage.CanManage(cfg, caller, target); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	site, _, ok := cfg.FindSite(target)
-	if !ok {
-		return sitemanage.Response{OK: false, Error: "site not found"}
-	}
-	if _, _, ok := site.FindJob(jobName); !ok {
-		return sitemanage.Response{OK: false, Error: "process not found"}
-	}
-	var opErr error
-	op := sitemanage.OpProcessStatus
-	switch action {
-	case "start":
-		op = sitemanage.OpProcessStart
-		opErr = s.startJob(target, jobName)
-	case "stop":
-		op = sitemanage.OpProcessStop
-		opErr = s.stopJob(target, jobName)
-	case "restart":
-		op = sitemanage.OpProcessRestart
-		opErr = s.restartJob(target, jobName)
-	}
-	if opErr != nil {
-		return sitemanage.Response{OK: false, Error: opErr.Error()}
-	}
-	st, err := s.jobStatus(target, jobName)
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	if action != "status" {
-		s.smAudit(username, op, args, "ok")
-	}
-	out := map[string]any{"site": target, "job": jobName}
-	if st != nil {
-		out["active"] = st.Active
-		out["failed"] = st.Failed
-	}
-	return sitemanage.Response{OK: true, Result: out}
-}
-
 func (s *Server) smSetSecret(caller, username string, raw json.RawMessage) sitemanage.Response {
 	var args struct {
 		Site  string `json:"site"`
@@ -711,72 +539,4 @@ func (s *Server) smSetSecret(caller, username string, raw json.RawMessage) sitem
 	}
 	s.smAudit(username, sitemanage.OpSetSecret, map[string]any{"site": target, "key": args.Key}, "ok")
 	return sitemanage.Response{OK: true, Result: map[string]any{"ok": true}}
-}
-
-func (s *Server) smTailLogs(caller string, raw json.RawMessage) sitemanage.Response {
-	var args struct {
-		Site  string `json:"site"`
-		File  string `json:"file"`
-		Bytes int    `json:"bytes"`
-	}
-	_ = json.Unmarshal(raw, &args)
-	target := smTarget(caller, raw)
-	sitesMu.Lock()
-	cfg, err := s.loadOrEmptyConfig()
-	sitesMu.Unlock()
-	if err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	if err := sitemanage.CanManage(cfg, caller, target); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	file := filepath.Base(strings.TrimSpace(args.File))
-	if file == "" || file == "." {
-		file = logging.CurrentBasename(logging.StreamApp)
-	}
-	if _, _, _, _, err := logging.ParseLogBasename(file); err != nil {
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	max := args.Bytes
-	if max <= 0 {
-		max = 65536
-	}
-	if max > 1048576 {
-		max = 1048576
-	}
-	path := filepath.Join(sites.Logs(target), file)
-	data, err := readTailBytes(path, max)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return sitemanage.Response{OK: true, Result: map[string]any{"site": target, "file": file, "text": ""}}
-		}
-		return sitemanage.Response{OK: false, Error: err.Error()}
-	}
-	return sitemanage.Response{OK: true, Result: map[string]any{"site": target, "file": file, "text": string(data)}}
-}
-
-func readTailBytes(path string, max int) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	size := st.Size()
-	start := int64(0)
-	if size > int64(max) {
-		start = size - int64(max)
-	}
-	if _, err := f.Seek(start, 0); err != nil {
-		return nil, err
-	}
-	buf := make([]byte, size-start)
-	n, err := f.Read(buf)
-	if err != nil {
-		return nil, err
-	}
-	return buf[:n], nil
 }

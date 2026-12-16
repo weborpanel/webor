@@ -577,6 +577,7 @@ sites:
     type: static
     root: public
     maintenance: true
+    maintenance_message: "Back at six"
   - name: off.example.com
     type: app
     exec: ./bin/server
@@ -596,8 +597,11 @@ sites:
 	if strings.Contains(s, "unix/"+sites.AppSocket("off.example.com")) {
 		t.Fatal("disabled app should not reverse_proxy")
 	}
-	if !strings.Contains(s, "maint.example.com") || !strings.Contains(s, "Under maintenance") {
-		t.Fatalf("expected maintenance 503 body: %s", s)
+	if !strings.Contains(s, "maint.example.com") || !strings.Contains(s, "Under maintenance") || !strings.Contains(s, "Back at six") {
+		t.Fatalf("expected maintenance 503 body with message: %s", s)
+	}
+	if !strings.Contains(s, "Site disabled") || !strings.Contains(s, "This site is turned off.") {
+		t.Fatalf("expected disabled page distinct from maintenance: %s", s)
 	}
 	if !strings.Contains(s, `"status_code": 503`) && !strings.Contains(s, `"status_code":503`) {
 		t.Fatalf("expected 503: %s", s)

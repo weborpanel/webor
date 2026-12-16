@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,6 +115,69 @@ sites:
 	if tenant.Root != "public" || len(tenant.AppRoutes()) != 0 {
 		t.Fatalf("default serve=static tenant: %+v", tenant)
 	}
+	if tenant.HTTPS {
+		t.Fatal("lab mode must not mark a new subdomain https")
+	}
+
+	// Production panel: new subdomains are HTTPS and the SDK cannot turn it off or read logs.
+	srv.DisableHTTPS = false
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpAddSubdomain,
+		Args: json.RawMessage(`{"name":"cakes"}`),
+	})
+	if !resp.OK || resp.Result["https"] != true {
+		t.Fatalf("https default: %+v", resp)
+	}
+	cfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cakes, _, ok := cfg.FindSite("cakes.example.com")
+	if !ok || !cakes.HTTPS {
+		t.Fatalf("cakes https: %+v", cakes)
+	}
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpSetHTTPS,
+		Args: json.RawMessage(`{"site":"cakes.example.com","enabled":false}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "panel") {
+		t.Fatalf("SDK disable HTTPS: %+v", resp)
+	}
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   "TailLogs",
+		Args: json.RawMessage(`{"site":"cakes.example.com","file":"access.log"}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "unknown op") {
+		t.Fatalf("SDK logs: %+v", resp)
+	}
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpSetEnabled,
+		Args: json.RawMessage(`{"site":"cakes.example.com","enabled":false,"route":"upstream"}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "panel") {
+		t.Fatalf("SDK route toggle: %+v", resp)
+	}
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   "CronEnable",
+		Args: json.RawMessage(`{"site":"cakes.example.com","job":"nightly"}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "unknown op") {
+		t.Fatalf("SDK cron: %+v", resp)
+	}
+	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
+		V:    1,
+		Op:   "ProcessStart",
+		Args: json.RawMessage(`{"site":"cakes.example.com","job":"web"}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "unknown op") {
+		t.Fatalf("SDK process: %+v", resp)
+	}
+	srv.DisableHTTPS = true
 
 	// Proxy tenant: whole host → manager API port, no local unit.
 	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{

@@ -3,6 +3,7 @@ package caddy
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net"
 	"os"
 	"path/filepath"
@@ -308,14 +309,14 @@ func accessLoggerID(domain string) string {
 	return "site_" + out
 }
 
-// maintenanceHTML is the built-in page when a site is in maintenance or soft-disabled
-// and errors/maintenance.html is missing.
-const maintenanceHTML = `<!DOCTYPE html>
+// unavailableHTML is the built-in 503 page. Maintenance and disable use different copy.
+func unavailableHTML(title, message string) string {
+	return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Maintenance</title>
+<title>` + html.EscapeString(title) + `</title>
 <style>
   body {
     margin: 0;
@@ -328,25 +329,39 @@ const maintenanceHTML = `<!DOCTYPE html>
   }
   main { max-width: 28rem; padding: 2rem; }
   h1 { margin: 0 0 0.5rem; font-size: 1.25rem; font-weight: 600; }
-  p { margin: 0; line-height: 1.5; color: #b7c4ce; }
+  p { margin: 0; line-height: 1.5; color: #b7c4ce; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Under maintenance</h1>
-  <p>This site is temporarily unavailable. Please try again later.</p>
+  <h1>` + html.EscapeString(title) + `</h1>
+  <p>` + html.EscapeString(message) + `</p>
 </main>
 </body>
 </html>
 `
+}
 
 // maintenanceRoute returns an early host match that always responds 503.
-// Body prefers errors/maintenance.html at render time; otherwise built-in HTML.
+// Maintenance shows maintenance_message (or errors/maintenance.html when that file exists).
+// Disable-only shows a separate "site disabled" page and does not use that message.
 func maintenanceRoute(hosts []string, site config.Site) map[string]any {
-	body := maintenanceHTML
-	path := filepath.Join(sites.Errors(site.Name), "maintenance.html")
-	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
-		body = string(raw)
+	title := "Site disabled"
+	message := "This site is turned off."
+	var body string
+	if site.Maintenance {
+		title = "Under maintenance"
+		message = strings.TrimSpace(site.MaintenanceMessage)
+		if message == "" {
+			message = "This site is temporarily unavailable. Please try again later."
+		}
+		path := filepath.Join(sites.Errors(site.Name), "maintenance.html")
+		if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+			body = string(raw)
+		}
+	}
+	if body == "" {
+		body = unavailableHTML(title, message)
 	}
 	retry := "3600"
 	if site.Disabled && !site.Maintenance {

@@ -100,7 +100,7 @@ Site workloads may call a **narrow** local API on `/run/webor/panel/site-manage.
 | --- | --- |
 | Self + sites with `managed_by` = caller under the caller’s zone root | Unmarked dashboard siblings (empty `managed_by`) |
 | `AddSubdomain` under zone root (stamps `managed_by`, never `zone`) | Creating/promoting zones (`zone: true` is dashboard-only) |
-| Own/managed DNS/HTTPS, cron/process, SetSecret, TailLogs | Delete-with-data, tokens, backups, package installs, panel listen, approvals, helper IPC |
+| Own/managed DNS, enable HTTPS, whole-site enable/disable, SetSecret | Disable HTTPS, per-route changes, cron, processes, site logs, delete-with-data, tokens, backups, package installs, panel listen, approvals, helper IPC |
 
 **Zone roots:** apex for managers under apex; a `zone: true` site (or its child managers) for sandboxes like `*.dev.example.com`. Zones are one level under apex.
 
