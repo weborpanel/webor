@@ -14,7 +14,7 @@ Do not rewrite an application's SQL into SQLite. If the code uses Postgres or Ma
 - cache: `engine: valkey` only. This needs root approval.
 - cron: `runtime: node` or `runtime: binary`, an `entry`, and an optional 5-field schedule. Omit the schedule for a one-shot migrate or seed. This needs root approval.
 - jobs: long-running processes. `runtime: node` or `runtime: binary` and an `entry`.
-- env: values are only `${db.NAME.url}`, `${cache.url}`, or `${secret.NAME}`. Apply writes database and cache URLs into the site env file. Secret values are set with `weborc secrets set`.
+- env: values are only `${db.NAME.url}`, `${cache.url}`, or `${secret.NAME}`. Apply writes database and cache URLs into the site env file. Secret values are set in the panel Environment tab, or with `weborc secrets set`.
 
 ## Who does what
 
@@ -26,6 +26,6 @@ Start a new process from the panel Processes tab after the first upload. Run a o
 
 `weborc apply` does not delete. `weborc apply --prune` detaches a route, database, cache, cron, or job after approval and leaves the data in place.
 
-`weborc secrets set KEY` prompts and writes the value. The API never returns it.
+`weborc secrets set KEY` prompts and writes the value. The same site keys can be set on the panel Serving paths Environment tab. Key names are listed there and on Overview. Values stay hidden until Reveal for a logged-in admin session. A deploy token cannot read or write env.
 
 Exit codes: 2 invalid manifest, 3 not logged in, 4 no container runtime, 10 expired, 11 denied, 12 plan changed, 13 pending.

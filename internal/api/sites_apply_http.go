@@ -747,27 +747,9 @@ func (s *Server) handleSetSecret(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, 400, map[string]any{"ok": false, "code": 2, "error": "key and value are required"})
 		return
 	}
-	path := s.secretPath(name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		s.writeErr(w, 500, err.Error())
+	if err := s.writeEnvValue(name, strings.TrimSpace(body.Key), body.Value); err != nil {
+		s.writeJSON(w, envWriteStatus(err), map[string]any{"ok": false, "code": 2, "error": err.Error()})
 		return
 	}
-	existing, _ := s.secretNames(name)
-	for _, k := range existing {
-		if k == body.Key {
-			s.writeJSON(w, 200, map[string]any{"ok": true, "updated": true})
-			return
-		}
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		s.writeErr(w, 500, err.Error())
-		return
-	}
-	defer f.Close()
-	if _, err := fmt.Fprintf(f, "%s=%s\n", body.Key, body.Value); err != nil {
-		s.writeErr(w, 500, err.Error())
-		return
-	}
-	s.writeJSON(w, 200, map[string]any{"ok": true})
+	s.writeJSON(w, 200, map[string]any{"ok": true, "updated": true})
 }

@@ -82,6 +82,7 @@ func (s *Server) MountSites(mux *http.ServeMux) {
 	s.mountRuntimeRoutes(mux)
 	s.mountTokenRoutes(mux)
 	s.mountApplyRoutes(mux)
+	s.mountEnvRoutes(mux)
 	s.mountLimitsRoutes(mux)
 	s.mountDBAdminer(mux)
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import Card from '#lib/components/Card.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Skeleton from '#lib/components/Skeleton.svelte';
@@ -8,6 +9,7 @@
 	import EntryPicker from '#lib/components/EntryPicker.svelte';
 	import ApiSetupWizard from '#lib/components/ApiSetupWizard.svelte';
 	import ApiLogPanel from '#lib/components/ApiLogPanel.svelte';
+	import CopyField from '#lib/components/CopyField.svelte';
 	import { getSite } from '#lib/site/context.svelte.ts';
 	import { request, errorMessage } from '#lib/api.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
@@ -17,10 +19,12 @@
 
 	const site = getSite();
 	const MAX_BACKENDS = 8;
+	const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 	type RuntimeMode = 'binary' | 'node' | 'custom';
 	type ArtifactKind = 'zip' | 'binary';
-	type DetailTab = 'artifact' | 'files' | 'runtime' | 'settings' | 'logs';
+	type DetailTab = 'service' | 'artifact' | 'files' | 'runtime' | 'settings' | 'environment' | 'logs';
+	type EnvKey = { name: string; set?: boolean };
 	type FsEntry = { name: string; type: string; size?: number; mtime?: number };
 	type RouteInfo = {
 		enabled?: boolean;
@@ -82,7 +86,25 @@
 	let entry = $state('./server');
 	let nodeChoices = $state.raw<{ id: string; label: string }[]>([]);
 
+	let envKeys = $state.raw<EnvKey[]>([]);
+	let envInjected = $state.raw<string[]>(['HOST', 'PORT', 'WBR_PORT']);
+	let envLoading = $state(false);
+	let envError = $state('');
+	let envLoaded = $state(false);
+	let envRevealed = $state.raw<Record<string, string>>({});
+	let envRevealBusy = $state('');
+	let envReplaceKey = $state('');
+	let envReplaceValue = $state('');
+	let envNewKey = $state('');
+	let envNewValue = $state('');
+	let envBusy = $state(false);
+
 	let selected = $derived(backends.find((b) => b.name === selectedId) ?? null);
+	let wantEnvironmentTab = $derived(page.url.searchParams.get('tab') === 'environment');
+	let selectedListen = $derived(
+		selected?.listen || (selected?.port != null ? `127.0.0.1:${selected.port}` : '—')
+	);
+	let selectedPortLabel = $derived(selected?.port != null ? String(selected.port) : '—');
 	let isNode = $derived(runtimeMode === 'node' || runtimeMode === 'custom');
 	let atCap = $derived(backends.length >= MAX_BACKENDS);
 	let isStaticSelected = $derived((selected?.handler ?? 'app') === 'static');
@@ -99,6 +121,10 @@
 	let preferExt = $derived(isNode ? ['.js', '.mjs', '.cjs'] : ([] as string[]));
 	let fsListUrl = $derived(selected?.name ? site.path(`/routes/${selected.name}/fs`) : '');
 	let selectedDir = $derived(selected?.dir || (selected?.name ? `apis/${selected.name}` : 'apis/…'));
+	let selectedWorkDir = $derived.by(() => {
+		const dir = selectedDir.replace(/\/$/, '') || selectedDir;
+		return `${dir}/`;
+	});
 	let detailLogOptions = $derived.by(() => {
 		if (!selected?.name) return [];
 		const opts = [{ value: `api:${selected.name}`, label: 'This path' }];
@@ -175,12 +201,16 @@
 		artifactKind = defaultArtifact(runtimeMode);
 	}
 
+	function preferredDetailTab(): DetailTab {
+		return wantEnvironmentTab ? 'environment' : 'artifact';
+	}
+
 	function selectRoute(id: string) {
 		selectedId = id;
 		const b = backends.find((x) => x.name === id) ?? null;
 		syncForm(b);
 		detailLogUnit = id ? `api:${id}` : '';
-		detailTab = 'artifact';
+		detailTab = preferredDetailTab();
 		fsCwd = '';
 		fsEntries = [];
 		fsError = '';
@@ -229,6 +259,150 @@
 		void loadFs('');
 	}
 
+	function openEnvironmentTab() {
+		detailTab = 'environment';
+		void loadEnv();
+	}
+
+	function clearEnvSecrets() {
+		envRevealed = {};
+		envReplaceKey = '';
+		envReplaceValue = '';
+		envNewValue = '';
+	}
+
+	async function loadEnv() {
+		envLoading = true;
+		envError = '';
+		clearEnvSecrets();
+		try {
+			const r = await request<{ keys?: EnvKey[]; injected?: string[] }>(site.path('/env'));
+			if (!r.ok) {
+				envError = r.data.error || 'Could not load environment';
+				envKeys = [];
+				envLoaded = false;
+				return;
+			}
+			envKeys = (r.data.keys ?? []).filter((k) => k.name);
+			if (r.data.injected?.length) envInjected = r.data.injected;
+			envLoaded = true;
+		} catch (e) {
+			envError = errorMessage(e);
+			envKeys = [];
+			envLoaded = false;
+		} finally {
+			envLoading = false;
+		}
+	}
+
+	async function revealEnv(key: string) {
+		envRevealBusy = key;
+		try {
+			const r = await request<{ name?: string; value?: string }>(
+				site.path(`/env/${encodeURIComponent(key)}`)
+			);
+			if (!r.ok) {
+				toasts.error(r.data.error || 'Could not reveal value');
+				return;
+			}
+			envRevealed = { ...envRevealed, [key]: r.data.value ?? '' };
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			envRevealBusy = '';
+		}
+	}
+
+	function hideEnv(key: string) {
+		const next = { ...envRevealed };
+		delete next[key];
+		envRevealed = next;
+	}
+
+	function beginReplace(key: string) {
+		envReplaceKey = key;
+		envReplaceValue = '';
+	}
+
+	function cancelReplace() {
+		envReplaceKey = '';
+		envReplaceValue = '';
+	}
+
+	async function putEnv(key: string, value: string) {
+		envBusy = true;
+		try {
+			const r = await request(site.path(`/env/${encodeURIComponent(key)}`), {
+				method: 'PUT',
+				json: { value }
+			});
+			if (!r.ok) {
+				toasts.error(r.data.error || 'Could not save variable');
+				return false;
+			}
+			toasts.success('Saved. Running processes restart.');
+			await loadEnv();
+			return true;
+		} catch (e) {
+			toasts.error(errorMessage(e));
+			return false;
+		} finally {
+			envBusy = false;
+		}
+	}
+
+	async function saveReplace(e: SubmitEvent) {
+		e.preventDefault();
+		if (!envReplaceKey) return;
+		if (!envReplaceValue) {
+			toasts.error('Value is required');
+			return;
+		}
+		await putEnv(envReplaceKey, envReplaceValue);
+	}
+
+	async function addEnv(e: SubmitEvent) {
+		e.preventDefault();
+		const key = envNewKey.trim();
+		if (!ENV_KEY_RE.test(key)) {
+			toasts.error('Key must start with a letter or underscore and use only letters, digits, or underscores');
+			return;
+		}
+		if (!envNewValue) {
+			toasts.error('Value is required');
+			return;
+		}
+		const ok = await putEnv(key, envNewValue);
+		if (ok) {
+			envNewKey = '';
+			envNewValue = '';
+		}
+	}
+
+	async function deleteEnv(key: string) {
+		const ok = await confirmDialog({
+			title: 'Delete environment variable?',
+			message: `Remove ${key} from this site. Running processes restart.`,
+			confirmLabel: 'Delete',
+			danger: true
+		});
+		if (!ok) return;
+		envBusy = true;
+		try {
+			const r = await request(site.path(`/env/${encodeURIComponent(key)}`), { method: 'DELETE' });
+			if (!r.ok) {
+				toasts.error(r.data.error || 'Could not delete variable');
+				return;
+			}
+			toasts.success('Variable deleted. Running processes restart.');
+			await loadEnv();
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			envBusy = false;
+		}
+	}
+
 	function onRuntimeModeChange(mode: RuntimeMode) {
 		runtimeMode = mode;
 		entry = defaultEntry(mode);
@@ -245,6 +419,7 @@
 			if (vers.ok) nodeChoices = vers.data.versions ?? [];
 			if (!br.ok) {
 				loadError = br.data.error || 'Could not load serving paths';
+				if (wantEnvironmentTab || backends.length === 0) void loadEnv();
 				return;
 			}
 			loadError = '';
@@ -257,13 +432,16 @@
 				selectedId = '';
 				syncForm(null);
 				// Keep calm static-files status; wizard only after Add path.
+				void loadEnv();
 			} else {
 				const keep = backends.find((b) => b.name === selectedId);
 				selectRoute(keep?.name || backends[0].name || '');
 				showAdd = false;
+				if (wantEnvironmentTab || detailTab === 'environment') void loadEnv();
 			}
 		} catch (e) {
 			loadError = errorMessage(e);
+			if (wantEnvironmentTab || backends.length === 0) void loadEnv();
 		} finally {
 			loading = false;
 		}
@@ -494,6 +672,133 @@
 		</label>
 	{/snippet}
 
+	{#snippet envEditor()}
+		<section class="pane env-pane">
+			<p class="pane-hint">
+				These variables apply to every process, cron, and job on the site. A save restarts running
+				processes.
+			</p>
+			{#if envInjected.length}
+				<p class="pane-hint">
+					Webor injects {envInjected.join(', ')} into each process. Those values are listed on the Service tab.
+				</p>
+			{/if}
+			{#if envError}<p class="wbr-error">{envError}</p>{/if}
+			{#if envLoading && !envLoaded}
+				<Skeleton lines={4} />
+			{:else if envKeys.length === 0}
+				<p class="pane-hint">No site variables yet. Add a key below.</p>
+			{:else}
+				<ul class="env-list">
+					{#each envKeys as item (item.name)}
+						<li class="env-row">
+							<div class="env-head">
+								<code class="env-key">{item.name}</code>
+								<div class="env-acts">
+									{#if envRevealed[item.name] == null}
+										<button
+											type="button"
+											class="wbr-btn wbr-btn-ghost sm"
+											disabled={envBusy || envRevealBusy === item.name}
+											onclick={() => void revealEnv(item.name)}
+										>
+											{envRevealBusy === item.name ? 'Revealing…' : 'Reveal'}
+										</button>
+									{:else}
+										<button
+											type="button"
+											class="wbr-btn wbr-btn-ghost sm"
+											disabled={envBusy}
+											onclick={() => hideEnv(item.name)}
+										>
+											Hide
+										</button>
+									{/if}
+									<button
+										type="button"
+										class="wbr-btn wbr-btn-ghost sm"
+										disabled={envBusy}
+										onclick={() => beginReplace(item.name)}
+									>
+										Replace
+									</button>
+									<button
+										type="button"
+										class="wbr-btn-danger sm"
+										disabled={envBusy}
+										onclick={() => void deleteEnv(item.name)}
+									>
+										Delete
+									</button>
+								</div>
+							</div>
+							{#if envRevealed[item.name] != null}
+								<CopyField value={envRevealed[item.name]} />
+							{:else}
+								<code class="env-hidden">••••••••</code>
+							{/if}
+							{#if envReplaceKey === item.name}
+								<form class="env-form" onsubmit={saveReplace}>
+									<label class="wbr-field">
+										<span>New value</span>
+										<input
+											type="password"
+											bind:value={envReplaceValue}
+											disabled={envBusy}
+											autocomplete="off"
+											spellcheck="false"
+										/>
+									</label>
+									<div class="env-form-acts">
+										<button class="wbr-btn sm" type="submit" disabled={envBusy || !envReplaceValue}>
+											{envBusy ? 'Saving…' : 'Save'}
+										</button>
+										<button
+											type="button"
+											class="wbr-btn wbr-btn-ghost sm"
+											disabled={envBusy}
+											onclick={cancelReplace}
+										>
+											Cancel
+										</button>
+									</div>
+								</form>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<form class="env-form add-env" onsubmit={addEnv}>
+				<h3 class="env-add-title">Add variable</h3>
+				<label class="wbr-field">
+					<span>Key</span>
+					<input
+						bind:value={envNewKey}
+						placeholder="DATABASE_URL"
+						disabled={envBusy}
+						autocomplete="off"
+						spellcheck="false"
+					/>
+					<span class="hint">Letters, digits, and underscores. Must start with a letter or underscore.</span>
+				</label>
+				<label class="wbr-field">
+					<span>Value</span>
+					<input
+						type="password"
+						bind:value={envNewValue}
+						disabled={envBusy}
+						autocomplete="off"
+						spellcheck="false"
+					/>
+				</label>
+				<button class="wbr-btn" type="submit" disabled={envBusy || !envNewKey.trim() || !envNewValue}>
+					<Icon name="plus" size={15} />
+					{envBusy ? 'Saving…' : 'Add variable'}
+				</button>
+			</form>
+		</section>
+	{/snippet}
+
 	<Card
 		title="Serving paths"
 		description={`Serving paths are for processes (at most ${MAX_BACKENDS} per site). Site root / already serves public/.`}
@@ -537,6 +842,10 @@
 						Add path
 					</button>
 				</div>
+			</div>
+			<div class="env-static">
+				<h2 class="static-title">Environment</h2>
+				{@render envEditor()}
 			</div>
 		{:else if showAdd}
 			<button
@@ -676,6 +985,15 @@
 							<button
 								type="button"
 								role="tab"
+								class={['tab', detailTab === 'service' && 'on']}
+								aria-selected={detailTab === 'service'}
+								onclick={() => (detailTab = 'service')}
+							>
+								Service
+							</button>
+							<button
+								type="button"
+								role="tab"
 								class={['tab', detailTab === 'artifact' && 'on']}
 								aria-selected={detailTab === 'artifact'}
 								onclick={() => (detailTab = 'artifact')}
@@ -712,6 +1030,15 @@
 							<button
 								type="button"
 								role="tab"
+								class={['tab', detailTab === 'environment' && 'on']}
+								aria-selected={detailTab === 'environment'}
+								onclick={() => openEnvironmentTab()}
+							>
+								Environment
+							</button>
+							<button
+								type="button"
+								role="tab"
 								class={['tab', detailTab === 'logs' && 'on']}
 								aria-selected={detailTab === 'logs'}
 								onclick={() => (detailTab = 'logs')}
@@ -720,7 +1047,65 @@
 							</button>
 						</div>
 
-						{#if detailTab === 'artifact'}
+						{#if detailTab === 'service'}
+							<section class="pane">
+								<ul class="wbr-facts">
+									<li>
+										<span>Public URL</span>
+										<a href={selectedPublicUrl} target="_blank" rel="noopener noreferrer">{selectedPublicUrl}</a>
+									</li>
+									<li>
+										<span>Target</span>
+										<code>{selected.name || '—'}</code>
+									</li>
+									<li>
+										<span>Path</span>
+										<code>{selected.path || '/api'}</code>
+									</li>
+									<li>
+										<span>Runtime</span>
+										<span class="wbr-badge neutral">{runtimeBadge(selected)}</span>
+									</li>
+									<li>
+										<span>Entry</span>
+										<code>{selected.exec || '—'}</code>
+									</li>
+									<li>
+										<span>Working directory</span>
+										<code>{selectedWorkDir}</code>
+									</li>
+									<li>
+										<span>Listen</span>
+										<code>{selectedListen}</code>
+									</li>
+									<li>
+										<span>Unit</span>
+										<code>{selected.unit || '—'}</code>
+									</li>
+									<li>
+										<span>Status</span>
+										{#if selected.active}
+											<span class="wbr-badge ok">running</span>
+										{:else}
+											<span class="wbr-badge warn">stopped</span>
+										{/if}
+									</li>
+									<li>
+										<span>HOST</span>
+										<code>127.0.0.1</code>
+									</li>
+									<li>
+										<span>PORT</span>
+										<code>{selectedPortLabel}</code>
+									</li>
+									<li>
+										<span>WBR_PORT</span>
+										<code>{selectedPortLabel}</code>
+									</li>
+								</ul>
+								<p class="pane-hint">Site environment variables are loaded into this process.</p>
+							</section>
+						{:else if detailTab === 'artifact'}
 							<form class="pane" onsubmit={deployUpload}>
 								<p class="pane-hint">
 									Zip extracts into <code>{selectedDir}/</code>; binary installs as
@@ -980,6 +1365,8 @@
 									{saving ? 'Saving…' : 'Save settings'}
 								</button>
 							</form>
+						{:else if detailTab === 'environment'}
+							{@render envEditor()}
 						{:else if detailTab === 'logs' && detailLogUnit}
 							<section class="pane logs-pane">
 								{#if selected.unit}
@@ -1372,6 +1759,81 @@
 		color: var(--muted);
 		font-size: 0.8rem;
 		font-weight: 400;
+	}
+
+	.env-static {
+		margin-top: 1.15rem;
+		padding-top: 1rem;
+		border-top: 1px solid var(--border);
+		display: grid;
+		gap: 0.75rem;
+	}
+
+	.env-pane {
+		min-width: 0;
+	}
+
+	.env-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.75rem;
+	}
+
+	.env-row {
+		display: grid;
+		gap: 0.45rem;
+		padding: 0.7rem 0.75rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		min-width: 0;
+	}
+
+	.env-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.45rem;
+	}
+
+	.env-key {
+		overflow-wrap: anywhere;
+		font-size: 0.9rem;
+	}
+
+	.env-acts,
+	.env-form-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+
+	.env-hidden {
+		color: var(--muted);
+		letter-spacing: 0.08em;
+	}
+
+	.env-form {
+		display: grid;
+		gap: 0.65rem;
+	}
+
+	.add-env {
+		padding-top: 0.35rem;
+	}
+
+	.env-add-title {
+		margin: 0;
+		font-size: 0.95rem;
+		font-weight: 700;
+	}
+
+	.pane .wbr-facts a {
+		color: var(--accent);
+		text-decoration: none;
+		overflow-wrap: anywhere;
 	}
 
 	@media (max-width: 800px) {

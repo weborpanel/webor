@@ -28,13 +28,41 @@
 		unit?: string;
 	};
 
+	type ServingRoute = {
+		name?: string;
+		path?: string;
+		handler?: string;
+		active?: boolean;
+		enabled?: boolean;
+	};
+
 	let resources = $state.raw<Resources | null>(null);
 	let resourcesError = $state('');
 	let resourcesLoading = $state(false);
 	let dbCount = $state<number | null>(null);
 	let cacheAttached = $state<boolean | null>(null);
 	let backendCount = $state<number | null>(null);
+	let servingPaths = $state.raw<ServingRoute[]>([]);
+	let servingKnown = $state(false);
+	let envKeyNames = $state.raw<string[] | null>(null);
 	let showSetup = $state(false);
+
+	let appOwnsRoot = $derived(
+		!site.isApp &&
+			servingPaths.some((r) => (r.path || '') === '/' && (r.handler ?? 'app') === 'app')
+	);
+	let envEditorHref = $derived(`${site.href('/api')}?tab=environment`);
+
+	function appRoutesOf(routes: ServingRoute[] | undefined): ServingRoute[] {
+		return (routes ?? []).filter((r) => r.enabled !== false && r.name && (r.handler ?? 'app') === 'app');
+	}
+
+	function applyServingFacts(routes: ServingRoute[] | undefined, known: boolean) {
+		const apps = appRoutesOf(routes);
+		servingPaths = apps;
+		servingKnown = known;
+		backendCount = known ? apps.length : backendCount;
+	}
 
 	const metrics = new MetricsQuery(site.path('/metrics'), '24h');
 
@@ -123,35 +151,51 @@
 		}
 	}
 
-	async function loadExtras() {
+	async function loadEnvNames() {
 		try {
-			const tasks: [
-				ReturnType<typeof request<{ databases?: unknown[] }>>,
-				ReturnType<
-					typeof request<{
-						attached?: boolean;
-						username?: string;
-						cache?: { attached?: boolean; username?: string } | null;
-					}>
-				>,
-				ReturnType<typeof request<{ routes?: unknown[] }>> | null
-			] = [
+			const r = await request<{ keys?: { name?: string }[] }>(site.path('/env'));
+			if (!r.ok) {
+				envKeyNames = null;
+				return;
+			}
+			envKeyNames = (r.data.keys ?? []).map((k) => k.name).filter((n): n is string => !!n);
+		} catch {
+			envKeyNames = null;
+		}
+	}
+
+	async function loadExtras() {
+		void loadEnvNames();
+		try {
+			const [db, cache, backends] = await Promise.all([
 				request<{ databases?: unknown[] }>(site.path('/databases')),
-				request(site.path('/cache')),
-				site.isApp ? null : request<{ routes?: unknown[] }>(site.path('/routes'))
-			];
-			const [db, cache, backends] = await Promise.all(tasks);
+				request<{
+					attached?: boolean;
+					username?: string;
+					cache?: { attached?: boolean; username?: string } | null;
+				}>(site.path('/cache')),
+				request<{ routes?: ServingRoute[] }>(site.path('/routes'))
+			]);
 			if (db.ok) dbCount = db.data.databases?.length ?? 0;
 			if (cache.ok) {
 				const c = cache.data.cache;
 				cacheAttached = !!(c ? (c.attached ?? c.username) : (cache.data.attached ?? cache.data.username));
 			}
-			if (backends?.ok) {
-				backendCount = (backends.data.routes ?? []).length;
+			if (backends.ok) {
+				applyServingFacts(backends.data.routes, true);
+			} else if (site.site?.routes?.length) {
+				applyServingFacts(site.site.routes, true);
 			} else if (site.isApp) {
-				backendCount = 0;
+				applyServingFacts([], true);
+			} else {
+				servingKnown = false;
 			}
 		} catch {
+			if (site.site?.routes?.length) {
+				applyServingFacts(site.site.routes, true);
+			} else if (site.isApp) {
+				applyServingFacts([], true);
+			}
 			// checklist falls back to "unknown"
 		}
 	}
@@ -315,7 +359,52 @@
 			<ul class="wbr-facts">
 				<li><span>Type</span> <strong>{site.type}</strong></li>
 				<li><span>Home</span> <code>/srv/sites/{site.name}/</code></li>
-				{#if !site.isApp}<li><span>Web root</span> <code>{site.root}/</code></li>{/if}
+				{#if !site.isApp}
+					<li>
+						<span>Web root</span>
+						<code>{site.root}/</code>
+					</li>
+					{#if appOwnsRoot}
+						<li>
+							<span>Document root</span>
+							<span class="list"><code>public/</code> is not the live document root</span>
+						</li>
+					{/if}
+				{/if}
+				<li>
+					<span>Serving paths</span>
+					<span class="list facts-stack">
+						{#if !servingKnown}
+							Unknown
+						{:else if servingPaths.length === 0}
+							<a href={site.href('/api')}>None</a>
+						{:else}
+							{#each servingPaths as r (r.name)}
+								<a href={site.href('/api')}>
+									<code>{r.name}</code>
+									<code>{r.path || '/api'}</code>
+									{#if r.active}
+										<span class="wbr-badge ok">running</span>
+									{:else if r.active === false}
+										<span class="wbr-badge warn">stopped</span>
+									{/if}
+								</a>
+							{/each}
+						{/if}
+					</span>
+				</li>
+				<li>
+					<span>Environment</span>
+					<span class="list">
+						{#if envKeyNames == null}
+							Unknown
+						{:else if envKeyNames.length === 0}
+							<a href={envEditorHref}>None</a>
+						{:else}
+							<a href={envEditorHref}>{envKeyNames.join(', ')}</a>
+						{/if}
+					</span>
+				</li>
 				{#if resources?.unit}<li><span>Unit</span> <code>{resources.unit}</code></li>{/if}
 				{#if site.isChild}
 					<li>
@@ -429,6 +518,33 @@
 	.list {
 		font-size: 0.88rem;
 		overflow-wrap: anywhere;
+	}
+
+	.facts-stack {
+		display: grid;
+		gap: 0.3rem;
+		min-width: 0;
+	}
+
+	.facts-stack a {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+		color: var(--accent);
+		text-decoration: none;
+		overflow-wrap: anywhere;
+	}
+
+	.wbr-facts .list a {
+		color: var(--accent);
+		text-decoration: none;
+		overflow-wrap: anywhere;
+	}
+
+	.facts-stack a:hover,
+	.wbr-facts .list a:hover {
+		text-decoration: underline;
 	}
 
 	@media (max-width: 1100px) {
