@@ -95,9 +95,61 @@ func TestPruneKeepsUnlessAsked(t *testing.T) {
 	}
 }
 
-func TestRejectsServerDatabase(t *testing.T) {
-	_, err := manifest.Parse([]byte("version: 1\nsite: example.com\ndatabases:\n  - name: main\n    engine: postgres\n"))
+func TestAcceptsServerDatabaseAndBinary(t *testing.T) {
+	f, err := manifest.Parse([]byte(`
+version: 1
+site: api.example.com
+routes:
+  - name: web
+    path: /
+    runtime: binary
+    entry: ./cmd/api
+databases:
+  - name: main
+    engine: postgres
+jobs:
+  - name: worker
+    runtime: binary
+    entry: ./cmd/worker
+cron:
+  - name: migrate
+    runtime: binary
+    entry: ./cmd/migrate
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Routes[0].Runtime != "binary" || f.Cron[0].Schedule != "" {
+		t.Fatalf("parsed: %+v", f)
+	}
+	plan, err := manifest.Build(f, manifest.State{}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Privileged {
+		t.Fatal("postgres and cron should be privileged")
+	}
+	var sawDB, sawBin, sawJob bool
+	for _, a := range plan.Actions {
+		switch a.Kind {
+		case "create_server_db":
+			sawDB = true
+		case "create_route":
+			if a.Summary == "add binary path web at /" {
+				sawBin = true
+			}
+		case "create_job":
+			sawJob = true
+		}
+	}
+	if !sawDB || !sawBin || !sawJob {
+		t.Fatalf("actions: %+v", plan.Actions)
+	}
+}
+
+func TestChildCannotDeclareDatabase(t *testing.T) {
+	_, err := manifest.Parse([]byte("version: 1\nsite: api.example.com\nparent: example.com\ndatabases:\n  - name: main\n    engine: postgres\n"))
 	if err == nil {
-		t.Fatal("expected postgres to be rejected")
+		t.Fatal("expected child database to be rejected")
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 
+	"path/filepath"
+
 	"github.com/weborpanel/webor/internal/config"
 	"github.com/weborpanel/webor/internal/logging"
 	"github.com/weborpanel/webor/internal/sites"
@@ -87,6 +89,13 @@ func RenderCronUnitsWithNode(site config.Site, job config.CronJob, nodeBinOverri
 	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=%s\n", sitemanage.DefaultSocketPath)
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
+	}
+	if site.EnvFile != "" {
+		env := site.EnvFile
+		if !filepath.IsAbs(env) {
+			env = filepath.Join(root, env)
+		}
+		fmt.Fprintf(&svc, "EnvironmentFile=-%s\n", env)
 	}
 	fmt.Fprintf(&svc, "ExecStart=%s\n", appExec.ExecStart)
 	fmt.Fprintf(&svc, "Nice=10\n")

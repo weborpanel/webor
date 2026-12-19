@@ -199,3 +199,51 @@ func TestApprovalDenyExpireReplay(t *testing.T) {
 	}
 	_ = manifest.ApplyOp
 }
+
+func TestApplyBinaryRoute(t *testing.T) {
+	ts, _, sess, cfgPath := newApplyServer(t)
+	defer ts.Close()
+	yaml := `
+version: 1
+site: example.com
+routes:
+  - name: web
+    path: /
+    runtime: binary
+    entry: ./cmd/api
+jobs:
+  - name: worker
+    runtime: binary
+    entry: ./cmd/worker
+`
+	status, out := postApply(t, ts, sess, yaml, nil)
+	if status != 200 || out["code"] != float64(0) {
+		t.Fatalf("apply: %d %+v", status, out)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, _, ok := cfg.FindSite("example.com")
+	if !ok {
+		t.Fatal("site missing")
+	}
+	route, _, ok := site.FindRoute("web")
+	if !ok || route.Runtime != nil || route.Exec != "server" {
+		t.Fatalf("binary route: %+v", route)
+	}
+	job, _, ok := site.FindJob("worker")
+	if !ok || job.Exec != "./processes/worker/server" {
+		t.Fatalf("job: %+v", job)
+	}
+}
+
+func TestApplyPostgresIsPrivileged(t *testing.T) {
+	ts, _, sess, _ := newApplyServer(t)
+	defer ts.Close()
+	yaml := applyYAML + "databases:\n  - name: main\n    engine: postgres\n"
+	status, out := postApply(t, ts, sess, yaml, map[string]any{"dry_run": true})
+	if status != 200 || out["privileged"] != true {
+		t.Fatalf("dry run: %d %+v", status, out)
+	}
+}

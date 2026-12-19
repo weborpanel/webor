@@ -18,6 +18,7 @@ type State struct {
 	Databases []string     `json:"databases"`
 	Cache     string       `json:"cache"`
 	Cron      []string     `json:"cron"`
+	Jobs      []string     `json:"jobs"`
 }
 
 // StateRoute is one existing serving path.
@@ -60,6 +61,9 @@ func NormalizeState(st State) State {
 	if st.Cron == nil {
 		st.Cron = []string{}
 	}
+	if st.Jobs == nil {
+		st.Jobs = []string{}
+	}
 	sort.Slice(st.Routes, func(i, j int) bool {
 		if st.Routes[i].Name == st.Routes[j].Name {
 			return st.Routes[i].Path < st.Routes[j].Path
@@ -68,6 +72,7 @@ func NormalizeState(st State) State {
 	})
 	sort.Strings(st.Databases)
 	sort.Strings(st.Cron)
+	sort.Strings(st.Jobs)
 	st.Cache = strings.ToLower(strings.TrimSpace(st.Cache))
 	return st
 }
@@ -114,9 +119,12 @@ func Build(f *File, st State, presentSecrets []string, prune bool) (*Plan, error
 		if _, ok := haveRoute[r.Name]; ok {
 			continue
 		}
-		if r.Static != "" {
+		switch {
+		case r.Static != "":
 			p.Actions = append(p.Actions, Action{Kind: "create_route", Summary: "add static path " + r.Name + " at " + r.Path, Target: r.Name, Direct: true})
-		} else {
+		case r.Runtime == "binary":
+			p.Actions = append(p.Actions, Action{Kind: "create_route", Summary: "add binary path " + r.Name + " at " + r.Path, Target: r.Name, Direct: true})
+		default:
 			p.Actions = append(p.Actions, Action{Kind: "create_route", Summary: "add node path " + r.Name + " at " + r.Path, Target: r.Name, Direct: true})
 		}
 	}
@@ -130,7 +138,12 @@ func Build(f *File, st State, presentSecrets []string, prune bool) (*Plan, error
 		if _, ok := haveDB[d.Name]; ok {
 			continue
 		}
-		p.Actions = append(p.Actions, Action{Kind: "create_sqlite", Summary: "create sqlite database " + d.Name, Target: d.Name, Direct: true})
+		switch d.Engine {
+		case "postgres", "mariadb":
+			p.Actions = append(p.Actions, Action{Kind: "create_server_db", Summary: "create " + d.Engine + " database " + d.Name, Target: d.Name, Direct: false})
+		default:
+			p.Actions = append(p.Actions, Action{Kind: "create_sqlite", Summary: "create sqlite database " + d.Name, Target: d.Name, Direct: true})
+		}
 	}
 	if f.Cache != nil && f.Cache.Engine == "valkey" && st.Cache != "valkey" {
 		p.Actions = append(p.Actions, Action{Kind: "attach_cache", Summary: "create Valkey", Target: "valkey", Direct: false})
@@ -145,7 +158,25 @@ func Build(f *File, st State, presentSecrets []string, prune bool) (*Plan, error
 		if _, ok := haveCron[c.Name]; ok {
 			continue
 		}
-		p.Actions = append(p.Actions, Action{Kind: "create_cron", Summary: "add cron " + c.Name + " at " + c.Schedule, Target: c.Name, Direct: false})
+		summary := "add cron " + c.Name
+		if c.Schedule != "" {
+			summary += " at " + c.Schedule
+		} else {
+			summary += " (run now only)"
+		}
+		p.Actions = append(p.Actions, Action{Kind: "create_cron", Summary: summary, Target: c.Name, Direct: false})
+	}
+	haveJob := map[string]struct{}{}
+	for _, name := range st.Jobs {
+		haveJob[name] = struct{}{}
+	}
+	wantJob := map[string]struct{}{}
+	for _, j := range f.Jobs {
+		wantJob[j.Name] = struct{}{}
+		if _, ok := haveJob[j.Name]; ok {
+			continue
+		}
+		p.Actions = append(p.Actions, Action{Kind: "create_job", Summary: "add process " + j.Name, Target: j.Name, Direct: true})
 	}
 	haveSecret := map[string]struct{}{}
 	for _, name := range presentSecrets {
@@ -179,6 +210,12 @@ func Build(f *File, st State, presentSecrets []string, prune bool) (*Plan, error
 			}
 			p.Actions = append(p.Actions, Action{Kind: "prune_cron", Summary: "detach cron " + name + " (files stay)", Target: name, Direct: false})
 		}
+		for name := range haveJob {
+			if _, ok := wantJob[name]; ok {
+				continue
+			}
+			p.Actions = append(p.Actions, Action{Kind: "prune_job", Summary: "detach process " + name + " (files stay)", Target: name, Direct: false})
+		}
 	} else {
 		for _, r := range st.Routes {
 			if _, ok := wantRoute[r.Name]; !ok {
@@ -196,6 +233,11 @@ func Build(f *File, st State, presentSecrets []string, prune bool) (*Plan, error
 		for name := range haveCron {
 			if _, ok := wantCron[name]; !ok {
 				p.Kept = append(p.Kept, "keep cron "+name)
+			}
+		}
+		for name := range haveJob {
+			if _, ok := wantJob[name]; !ok {
+				p.Kept = append(p.Kept, "keep process "+name)
 			}
 		}
 		sort.Strings(p.Kept)

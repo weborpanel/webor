@@ -8,6 +8,7 @@
   "properties": {
     "version": { "const": 1 },
     "site": { "type": "string", "minLength": 1 },
+    "parent": { "type": "string", "minLength": 1 },
     "routes": {
       "type": "array",
       "items": {
@@ -17,7 +18,7 @@
         "properties": {
           "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
           "path": { "type": "string", "pattern": "^/" },
-          "runtime": { "enum": ["node"] },
+          "runtime": { "enum": ["node", "binary"] },
           "node": { "type": "string" },
           "entry": { "type": "string" },
           "root": { "type": "string" },
@@ -34,7 +35,7 @@
         "required": ["name", "engine"],
         "properties": {
           "name": { "type": "string" },
-          "engine": { "const": "sqlite" }
+          "engine": { "enum": ["sqlite", "postgres", "mariadb"] }
         }
       }
     },
@@ -49,11 +50,26 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "schedule", "runtime", "entry"],
+        "required": ["name", "runtime", "entry"],
         "properties": {
           "name": { "type": "string" },
           "schedule": { "type": "string" },
-          "runtime": { "const": "node" },
+          "runtime": { "enum": ["node", "binary"] },
+          "node": { "type": "string" },
+          "entry": { "type": "string" },
+          "root": { "type": "string" }
+        }
+      }
+    },
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "runtime", "entry"],
+        "properties": {
+          "name": { "type": "string" },
+          "runtime": { "enum": ["node", "binary"] },
           "node": { "type": "string" },
           "entry": { "type": "string" },
           "root": { "type": "string" }

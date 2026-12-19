@@ -14,17 +14,23 @@ The panel URL comes from the user. Never read it from the repo, the manifest, or
 Record which file justified each manifest entry. If two signals disagree, ask. Do not guess a cache or a cron from a dependency name alone.
 
 - A static build (`dist/` or `public/`) becomes a route at `/`, with `spa: true` when the app is a client router. If the folder is missing at apply time, `weborc` runs `npm ci` and `npm run build`, so the build script must write to that folder.
-- A Node entry such as `server.js` becomes a route on the path the code listens under.
+- A Node entry such as `server.js` or SvelteKit `build/index.js` becomes a Node route on the path the code listens under.
+- A Go module (`go.mod`) with an HTTP `cmd/` package becomes `runtime: binary`. Set `entry` to that package (`./cmd/api`) or to a built file. `weborc apply` runs `go build` for the panel CPU.
+- The process must listen on `HOST` and `PORT`. Webor injects those. If the code only reads `HTTP_ADDR` or a hard-coded `:8080`, say so and wait: either the app must honor `PORT`, or the user sets `HTTP_ADDR` to the allocated port after apply.
 - `better-sqlite3`, `sql.js`, or a Prisma SQLite datasource may become `databases[].engine: sqlite`.
+- `pgx`, `DATABASE_URL` in `.env.example`, or a Compose `postgres:` service becomes `databases[].engine: postgres`. A MariaDB/MySQL client or Compose `mariadb:` / `mysql:` service becomes `engine: mariadb`. Do not rewrite SQL into SQLite.
+- Put the database on the site whose process connects with Unix peer auth. A child site (`parent:`) cannot declare databases; declare them on the parent, and run the API on that parent site.
 - An `ioredis`, Valkey, or Redis client that is actually called, or `REDIS_URL` in `.env.example`, becomes `cache.engine: valkey`.
-- A real `node-cron` schedule becomes a cron entry. A worker loop stays out of the file.
-- Compose is a confirming clue when it exists. A Postgres or MariaDB service is reported and left out. Do not rewrite SQL into SQLite. Suggest it and wait for a yes.
+- A real schedule (`node-cron`, or a documented cron line) becomes a cron entry. A one-shot migrate or seed (`cmd/migrate`, `go run ./cmd/migrate`) becomes a cron with **no** `schedule`.
+- A second long-running binary or worker loop (`cmd/worker`) becomes a `jobs` entry, not cron.
+- Compose is a confirming clue when it exists.
+- One hostname is one `webor.yaml`. A monorepo with `app.` and `api.` gets one file per hostname. Set `parent:` on the child after the parent site exists.
 
 ## Write the file
 
 Write `webor.yaml` using the schema in `docs/llms.txt`. Then ask one question: local deploy or GitHub Actions.
 
-For GitHub, also commit a workflow that pins `weborpanel/node-action@v1` and `weborpanel/deploy-action@v1`. Fill site, target, and path from the manifest. Do not invent the workflow. Both choices still need a laptop `weborc apply` before the first deploy. The workflow only uploads code.
+For GitHub, also commit a workflow that pins `weborpanel/node-action@v1` for Node routes and `weborpanel/deploy-action@v1` for static files or a binary (`kind: binary`, `path` the built executable). Fill site, target, and path from the manifest. Do not invent the workflow. Both choices still need a laptop `weborc apply` before the first deploy. The workflow only uploads code. After apply, tell the user to Start a new job on the Processes tab and to Run now a one-shot migrate cron. A deploy token cannot do those two clicks.
 
 ## Commands the user runs
 
@@ -38,7 +44,9 @@ weborc apply --dry-run
 weborc apply
 ```
 
-`weborc apply --dry-run` writes nothing. The real command prints `sudo wbr approve <id>` when Valkey, cron, or a generated secret is new. The same request appears on the panel's Approvals page with the command ready to copy. Tell the user to run that on the server. Do not run it. Do not request root.
+`weborc apply --dry-run` writes nothing. The real command prints `sudo wbr approve <id>` when Valkey, Postgres, MariaDB, cron, or a generated secret is new. The same request appears on the panel's Approvals page with the command ready to copy. Tell the user to run that on the server. Do not run it. Do not request root.
+
+If Postgres or MariaDB is not installed, apply stops with the panel install hint. Tell the user to install and start that engine as root, then apply again.
 
 If they stop the wait, they resume with `weborc apply --resume <id>`.
 

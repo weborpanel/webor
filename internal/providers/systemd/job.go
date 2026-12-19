@@ -2,6 +2,7 @@ package systemd
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/weborpanel/webor/internal/config"
@@ -51,6 +52,13 @@ func RenderJobUnitsWithNode(site config.Site, job config.Job, nodeBinOverride st
 	fmt.Fprintf(&svc, "Environment=WEBOR_MANAGE_SOCKET=%s\n", sitemanage.DefaultSocketPath)
 	if appExec.PathEnv != "" {
 		fmt.Fprintf(&svc, "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin\n", appExec.PathEnv)
+	}
+	if site.EnvFile != "" {
+		env := site.EnvFile
+		if !filepath.IsAbs(env) {
+			env = filepath.Join(root, env)
+		}
+		fmt.Fprintf(&svc, "EnvironmentFile=-%s\n", env)
 	}
 	fmt.Fprintf(&svc, "ExecStart=%s\n", appExec.ExecStart)
 	fmt.Fprintf(&svc, "Restart=on-failure\n")

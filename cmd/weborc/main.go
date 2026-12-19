@@ -338,6 +338,19 @@ func deployBuilt(creds clientCreds, file *manifest.File) error {
 		arch = ci.Arch
 	}
 	for _, route := range file.Routes {
+		if route.Runtime == "binary" {
+			bin, cleanup, err := prepareBinary(route.Root, route.Entry, arch)
+			if err != nil {
+				return err
+			}
+			uploadURL := creds.PanelURL + "/api/sites/" + file.Site + "/routes/" + route.Name + "/deploy"
+			err = postFile(uploadURL, creds.AccessToken, bin)
+			cleanup()
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		var dir, uploadURL string
 		if route.Runtime == "node" {
 			dir = route.Root
@@ -367,6 +380,116 @@ func deployBuilt(creds clientCreds, file *manifest.File) error {
 		if err := postZip(uploadURL, creds.AccessToken, zipPath, route.Runtime == ""); err != nil {
 			return err
 		}
+	}
+	for _, job := range file.Jobs {
+		if err := deployTask(creds, file.Site, "processes", job.Name, job.Runtime, job.Node, job.Root, job.Entry, arch); err != nil {
+			return err
+		}
+	}
+	for _, cron := range file.Cron {
+		if err := deployTask(creds, file.Site, "cron", cron.Name, cron.Runtime, cron.Node, cron.Root, cron.Entry, arch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deployTask(creds clientCreds, site, kind, name, runtime, node, root, entry, arch string) error {
+	base := creds.PanelURL + "/api/sites/" + site + "/" + kind + "/" + name
+	if runtime == "binary" {
+		bin, cleanup, err := prepareBinary(root, entry, arch)
+		if err != nil {
+			return err
+		}
+		err = postFile(base+"/deploy", creds.AccessToken, bin)
+		cleanup()
+		return err
+	}
+	dir := root
+	if dir == "" {
+		dir = "."
+	}
+	major := node
+	if i := strings.IndexByte(major, '.'); i > 0 {
+		major = major[:i]
+	}
+	if err := nodebuild.Run(dir, entry, arch, major); err != nil {
+		return err
+	}
+	zipPath, err := zipDir(dir)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(zipPath)
+	return postZip(base+"/deploy-zip", creds.AccessToken, zipPath, false)
+}
+
+func prepareBinary(root, entry, arch string) (string, func(), error) {
+	dir := root
+	if dir == "" {
+		dir = "."
+	}
+	candidate := entry
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(dir, entry)
+	}
+	if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+		return candidate, func() {}, nil
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		return "", func() {}, fmt.Errorf("binary %s not found and go is not installed", entry)
+	}
+	out, err := os.CreateTemp("", "webor-bin-*")
+	if err != nil {
+		return "", func() {}, err
+	}
+	out.Close()
+	pkg := entry
+	if !strings.HasPrefix(pkg, ".") && !filepath.IsAbs(pkg) {
+		pkg = "./" + pkg
+	}
+	cmd := exec.Command("go", "build", "-o", out.Name(), pkg)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		os.Remove(out.Name())
+		return "", func() {}, fmt.Errorf("go build %s: %w", entry, err)
+	}
+	return out.Name(), func() { os.Remove(out.Name()) }, nil
+}
+
+func postFile(url, token, path string) error {
+	buf := &bytes.Buffer{}
+	w := multipart.NewWriter(buf)
+	part, err := w.CreateFormFile("file", filepath.Base(path))
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := io.Copy(part, f); err != nil {
+		return err
+	}
+	_ = w.Close()
+	req, err := http.NewRequest("POST", url, buf)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("upload %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
 	return nil
 }

@@ -13,8 +13,11 @@ import (
 
 	"github.com/weborpanel/webor/internal/auth"
 	"github.com/weborpanel/webor/internal/config"
+	"github.com/weborpanel/webor/internal/ipc"
 	"github.com/weborpanel/webor/internal/manifest"
 	"github.com/weborpanel/webor/internal/ports"
+	"github.com/weborpanel/webor/internal/providers/dbengine"
+	"github.com/weborpanel/webor/internal/sites"
 )
 
 const applyTTL = 15 * time.Minute
@@ -84,6 +87,14 @@ func (s *Server) handleApplyManifest(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, 200, map[string]any{
 			"ok": true, "dry_run": true, "hash": plan.Hash, "actions": plan.Actions, "kept": plan.Kept, "privileged": plan.Privileged,
 		})
+		return
+	}
+	if err := s.applyParentOK(cfg, file); err != nil {
+		s.writeJSON(w, 400, map[string]any{"ok": false, "code": 2, "error": err.Error()})
+		return
+	}
+	if payload, blocked := s.applyEngineBlocked(file, plan); blocked {
+		s.writeJSON(w, 409, payload)
 		return
 	}
 
@@ -162,7 +173,7 @@ func (s *Server) finishApply(w http.ResponseWriter, cfg *config.Config, file *ma
 		s.writeJSON(w, status, map[string]any{"ok": false, "code": code, "approval_id": ap.ID, "hash": plan.Hash})
 		return
 	}
-	if err := s.applyPrivileged(cfg, file, plan); err != nil {
+	if err := s.applyPrivileged(cfg, file, plan, ap.ApprovedBy); err != nil {
 		s.writeErr(w, 500, err.Error())
 		return
 	}
@@ -259,6 +270,9 @@ func manifestState(cfg *config.Config, name string) manifest.State {
 	for _, c := range site.Cron {
 		st.Cron = append(st.Cron, c.Name)
 	}
+	for _, j := range site.Jobs {
+		st.Jobs = append(st.Jobs, j.Name)
+	}
 	return manifest.NormalizeState(st)
 }
 
@@ -267,7 +281,7 @@ func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *mani
 	site, idx, ok := cfg.FindSite(file.Site)
 	if !ok {
 		site = config.Site{
-			Name: file.Site, Type: config.SiteTypeStatic, Root: "public",
+			Name: file.Site, Parent: file.Parent, Type: config.SiteTypeStatic, Root: "public",
 			Limits: config.Limits{DiskQuota: config.DefaultDiskQuota},
 		}
 		cfg.Sites = append(cfg.Sites, site)
@@ -275,6 +289,8 @@ func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *mani
 		if err := s.siteFS().CreateSiteUser(file.Site); err != nil {
 			warnings = append(warnings, "CreateSiteUser: "+err.Error())
 		}
+	} else if file.Parent != "" && strings.TrimSpace(cfg.Sites[idx].Parent) == "" {
+		cfg.Sites[idx].Parent = file.Parent
 	}
 	for _, route := range file.Routes {
 		if _, exists := siteRoute(cfg.Sites[idx], route.Name); exists {
@@ -293,6 +309,9 @@ func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *mani
 		cfg.Sites[idx].Routes = append(cfg.Sites[idx].Routes, b)
 	}
 	for _, db := range file.Databases {
+		if db.Engine != "sqlite" {
+			continue
+		}
 		if _, exists := cfg.Sites[idx].FindDatabase(db.Name); exists {
 			continue
 		}
@@ -301,14 +320,29 @@ func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *mani
 		}
 		cfg.Sites[idx].Databases = append(cfg.Sites[idx].Databases, config.SiteDatabase{ID: db.Name, Engine: "sqlite"})
 	}
+	for _, job := range file.Jobs {
+		if _, _, exists := cfg.Sites[idx].FindJob(job.Name); exists {
+			continue
+		}
+		cfg.Sites[idx].Jobs = append(cfg.Sites[idx].Jobs, jobFromManifest(job))
+	}
+	if len(file.Env) > 0 || len(file.Databases) > 0 {
+		cfg.Sites[idx].EnvFile = s.secretPath(file.Site)
+	}
 	if err := config.Save(s.configPath(), cfg); err != nil {
 		warnings = append(warnings, err.Error())
+	}
+	for _, job := range cfg.Sites[idx].Jobs {
+		_ = s.installJob(cfg.Sites[idx], job, false)
+	}
+	if err := s.writeManifestEnv(cfg, file); err != nil {
+		warnings = append(warnings, "env: "+err.Error())
 	}
 	_ = plan
 	return warnings
 }
 
-func (s *Server) applyPrivileged(cfg *config.Config, file *manifest.File, plan *manifest.Plan) error {
+func (s *Server) applyPrivileged(cfg *config.Config, file *manifest.File, plan *manifest.Plan, approvedBy string) error {
 	_, idx, ok := cfg.FindSite(file.Site)
 	if !ok {
 		return fmt.Errorf("site not found")
@@ -320,15 +354,16 @@ func (s *Server) applyPrivileged(cfg *config.Config, file *manifest.File, plan *
 		switch a.Kind {
 		case "attach_cache":
 			cfg.Sites[idx].Cache = "valkey"
+		case "create_server_db":
+			if err := s.applyServerDatabase(cfg, idx, file.Site, file, a.Target, approvedBy); err != nil {
+				return err
+			}
 		case "create_cron":
 			for _, c := range file.Cron {
 				if c.Name != a.Target {
 					continue
 				}
-				cfg.Sites[idx].Cron = append(cfg.Sites[idx].Cron, config.CronJob{
-					Name: c.Name, Schedule: c.Schedule, Exec: c.Entry,
-					Runtime: &config.SiteRuntime{Kind: "node", Version: nodeMajor(c.Node)},
-				})
+				cfg.Sites[idx].Cron = append(cfg.Sites[idx].Cron, cronFromManifest(c))
 			}
 		case "write_secret":
 			if err := s.ensureSecret(file.Site, a.Target); err != nil {
@@ -342,12 +377,20 @@ func (s *Server) applyPrivileged(cfg *config.Config, file *manifest.File, plan *
 			cfg.Sites[idx].Cache = ""
 		case "prune_cron":
 			cfg.Sites[idx].Cron = filterCron(cfg.Sites[idx].Cron, a.Target)
+		case "prune_job":
+			cfg.Sites[idx].Jobs = filterJobs(cfg.Sites[idx].Jobs, a.Target)
 		}
 	}
-	if len(file.Env) > 0 {
+	if len(file.Env) > 0 || len(file.Databases) > 0 || file.Parent != "" {
 		cfg.Sites[idx].EnvFile = s.secretPath(file.Site)
 	}
-	return config.Save(s.configPath(), cfg)
+	if err := config.Save(s.configPath(), cfg); err != nil {
+		return err
+	}
+	for _, c := range cfg.Sites[idx].Cron {
+		_ = s.installCronJob(cfg.Sites[idx], c)
+	}
+	return s.writeManifestEnv(cfg, file)
 }
 
 func routeFromManifest(route manifest.Route) config.SiteRoute {
@@ -361,11 +404,125 @@ func routeFromManifest(route manifest.Route) config.SiteRoute {
 			Path: route.Path, Dir: dir, SpaFallback: route.Spa,
 		}
 	}
+	if route.Runtime == "binary" {
+		return config.SiteRoute{
+			Name: route.Name, Enabled: true, Handler: config.RouteHandlerApp,
+			Path: route.Path, Exec: sites.DefaultAppBinary, WebSocket: true,
+		}
+	}
 	return config.SiteRoute{
 		Name: route.Name, Enabled: true, Handler: config.RouteHandlerApp,
 		Path: route.Path, Exec: route.Entry, WebSocket: true,
 		Runtime: &config.SiteRuntime{Kind: "node", Version: nodeMajor(route.Node)},
 	}
+}
+
+func cronFromManifest(c manifest.Cron) config.CronJob {
+	job := config.CronJob{Name: c.Name, Schedule: c.Schedule, Exec: "./crons/" + c.Name + "/"}
+	if c.Runtime == "binary" {
+		job.Exec += sites.DefaultAppBinary
+		return job
+	}
+	job.Exec += c.Entry
+	job.Runtime = &config.SiteRuntime{Kind: "node", Version: nodeMajor(c.Node)}
+	return job
+}
+
+func jobFromManifest(j manifest.Job) config.Job {
+	job := config.Job{Name: j.Name, Exec: "./processes/" + j.Name + "/"}
+	if j.Runtime == "binary" {
+		job.Exec += sites.DefaultAppBinary
+		return job
+	}
+	job.Exec += j.Entry
+	job.Runtime = &config.SiteRuntime{Kind: "node", Version: nodeMajor(j.Node)}
+	return job
+}
+
+func (s *Server) applyParentOK(cfg *config.Config, file *manifest.File) error {
+	if file.Parent == "" {
+		return nil
+	}
+	parent, _, ok := cfg.FindSite(file.Parent)
+	if !ok {
+		return fmt.Errorf("parent site %s not found", file.Parent)
+	}
+	if !parent.CanHaveChildren() {
+		return fmt.Errorf("cannot add subdomain under a child site (enable Zone on the parent first)")
+	}
+	return nil
+}
+
+func (s *Server) applyEngineBlocked(file *manifest.File, plan *manifest.Plan) (map[string]any, bool) {
+	need := map[string]struct{}{}
+	for _, a := range plan.Actions {
+		if a.Kind != "create_server_db" {
+			continue
+		}
+		for _, d := range file.Databases {
+			if d.Name == a.Target {
+				need[d.Engine] = struct{}{}
+			}
+		}
+	}
+	for engine := range need {
+		st, err := s.engineStatus(engine)
+		if err != nil {
+			return map[string]any{"ok": false, "code": 1, "error": err.Error()}, true
+		}
+		if !st.Installed {
+			payload := s.engineInstallRequiredPayload(engine, false)
+			payload["code"] = 1
+			return payload, true
+		}
+		if !st.Active {
+			payload := s.engineInstallRequiredPayload(engine, true)
+			payload["code"] = 1
+			return payload, true
+		}
+	}
+	return nil, false
+}
+
+func (s *Server) applyServerDatabase(cfg *config.Config, idx int, domain string, file *manifest.File, id, approvedBy string) error {
+	var engine string
+	for _, d := range file.Databases {
+		if d.Name == id {
+			engine = d.Engine
+			break
+		}
+	}
+	if engine == "" {
+		return fmt.Errorf("database %s missing from manifest", id)
+	}
+	if _, exists := cfg.Sites[idx].FindDatabase(id); exists {
+		return nil
+	}
+	approvalID := ""
+	if dbengine.NeedsApproval(engine) && s.HelperSocket != "" {
+		ap, err := s.approvalStore().Create(ipc.OpEnsureSiteDatabase, map[string]any{
+			"domain": domain, "engine": engine, "id": dbengine.NormalizeID(domain, id),
+		})
+		if err != nil {
+			return err
+		}
+		if err := s.approvalStore().Approve(ap.ID, approvedBy); err != nil {
+			return err
+		}
+		approvalID = ap.ID
+	}
+	if err := s.siteFS().CreateSiteUser(domain); err != nil {
+		return err
+	}
+	if s.HelperSocket == "" && dbengine.NeedsApproval(engine) && approvalID == "" {
+		approvalID = "apply"
+	}
+	if _, err := s.ensureSiteDatabase(domain, engine, id, approvalID); err != nil {
+		return err
+	}
+	cfg.Sites[idx].Databases = append(cfg.Sites[idx].Databases, config.SiteDatabase{ID: id, Engine: engine})
+	s.rebuildDBAdminer()
+	return nil
 }
 
 func nodeMajor(v string) string {
@@ -413,6 +570,17 @@ func filterCron(in []config.CronJob, name string) []config.CronJob {
 			continue
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+func filterJobs(in []config.Job, name string) []config.Job {
+	out := make([]config.Job, 0, len(in))
+	for _, j := range in {
+		if j.Name == name {
+			continue
+		}
+		out = append(out, j)
 	}
 	return out
 }
