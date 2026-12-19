@@ -13,13 +13,15 @@
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 	import { confirmDialog } from '#lib/stores/confirm.svelte.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
+	import { formatBytes } from '#lib/format.ts';
 
 	const site = getSite();
 	const MAX_BACKENDS = 8;
 
 	type RuntimeMode = 'binary' | 'node' | 'custom';
 	type ArtifactKind = 'zip' | 'binary';
-	type DetailTab = 'artifact' | 'runtime' | 'settings' | 'logs';
+	type DetailTab = 'artifact' | 'files' | 'runtime' | 'settings' | 'logs';
+	type FsEntry = { name: string; type: string; size?: number; mtime?: number };
 	type RouteInfo = {
 		enabled?: boolean;
 		name?: string;
@@ -69,6 +71,10 @@
 	let upload = $state<File | null>(null);
 	let artifactKind = $state<ArtifactKind>('binary');
 	let showPicker = $state(false);
+	let fsCwd = $state('');
+	let fsEntries = $state.raw<FsEntry[]>([]);
+	let fsLoading = $state(false);
+	let fsError = $state('');
 
 	let runtimeMode = $state<RuntimeMode>('binary');
 	let nodeVersion = $state('22');
@@ -175,6 +181,52 @@
 		syncForm(b);
 		detailLogUnit = id ? `api:${id}` : '';
 		detailTab = 'artifact';
+		fsCwd = '';
+		fsEntries = [];
+		fsError = '';
+	}
+
+	function fsJoin(dir: string, name: string): string {
+		if (!dir) return name;
+		return `${dir.replace(/\/$/, '')}/${name}`;
+	}
+
+	function fsParent(path: string): string {
+		const parts = path.split('/').filter(Boolean);
+		parts.pop();
+		return parts.join('/');
+	}
+
+	async function loadFs(path = fsCwd) {
+		if (!fsListUrl) return;
+		fsLoading = true;
+		fsError = '';
+		try {
+			const q = path ? `?path=${encodeURIComponent(path)}` : '';
+			const r = await request<{ entries?: FsEntry[]; error?: string }>(`${fsListUrl}${q}`);
+			if (!r.ok) {
+				fsError = r.data.error || 'Could not list files';
+				fsEntries = [];
+				return;
+			}
+			fsCwd = path;
+			const list = r.data.entries ?? [];
+			list.sort((a, b) => {
+				if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+				return a.name.localeCompare(b.name);
+			});
+			fsEntries = list;
+		} catch (e) {
+			fsError = errorMessage(e);
+			fsEntries = [];
+		} finally {
+			fsLoading = false;
+		}
+	}
+
+	function openFilesTab() {
+		detailTab = 'files';
+		void loadFs('');
 	}
 
 	function onRuntimeModeChange(mode: RuntimeMode) {
@@ -633,6 +685,15 @@
 							<button
 								type="button"
 								role="tab"
+								class={['tab', detailTab === 'files' && 'on']}
+								aria-selected={detailTab === 'files'}
+								onclick={() => openFilesTab()}
+							>
+								Files
+							</button>
+							<button
+								type="button"
+								role="tab"
 								class={['tab', detailTab === 'runtime' && 'on']}
 								aria-selected={detailTab === 'runtime'}
 								onclick={() => (detailTab = 'runtime')}
@@ -663,7 +724,7 @@
 							<form class="pane" onsubmit={deployUpload}>
 								<p class="pane-hint">
 									Zip extracts into <code>{selectedDir}/</code>; binary installs as
-									<code>{selectedDir}/server</code>. Or use CI with <code>kind: api</code>.
+									<code>{selectedDir}/server</code>. Browse those files on the Files tab.
 								</p>
 								<div class="seg" role="group" aria-label="Artifact type">
 									<button
@@ -694,6 +755,76 @@
 									{deploying ? 'Uploading…' : 'Upload'}
 								</button>
 							</form>
+						{:else if detailTab === 'files'}
+							<section class="pane">
+								<p class="pane-hint">
+									Deployed files for this path live under <code>{selectedDir}/</code>.
+									The site Files page browses <code>public/</code>, not this folder.
+								</p>
+								<div class="fs-bar">
+									<button
+										type="button"
+										class="wbr-btn wbr-btn-ghost sm"
+										disabled={fsLoading || !fsCwd}
+										onclick={() => void loadFs(fsParent(fsCwd))}
+										aria-label="Up"
+									>
+										<Icon name="chevronLeft" size={14} />
+									</button>
+									<code class="fs-path">{selectedDir}/{fsCwd}</code>
+									<button
+										type="button"
+										class="wbr-btn wbr-btn-ghost sm"
+										disabled={fsLoading}
+										onclick={() => void loadFs(fsCwd)}
+										aria-label="Refresh"
+									>
+										<Icon name="refresh" size={14} />
+									</button>
+								</div>
+								{#if fsError}
+									<p class="fs-err">{fsError}</p>
+								{:else if fsLoading}
+									<p class="pane-hint">Loading…</p>
+								{:else if !fsEntries.length}
+									<p class="pane-hint">Empty directory. Upload a zip or binary, or ship with GitHub Actions.</p>
+								{:else}
+									<table class="fs-table">
+										<thead>
+											<tr>
+												<th>Name</th>
+												<th>Size</th>
+												<th>Modified</th>
+											</tr>
+										</thead>
+										<tbody>
+											{#each fsEntries as e (e.name)}
+												<tr>
+													<td>
+														{#if e.type === 'dir'}
+															<button
+																type="button"
+																class="fs-item"
+																onclick={() => void loadFs(fsJoin(fsCwd, e.name))}
+															>
+																<Icon name="folder" size={14} />
+																<span>{e.name}/</span>
+															</button>
+														{:else}
+															<span class="fs-item file">
+																<Icon name="file" size={14} />
+																<span>{e.name}</span>
+															</span>
+														{/if}
+													</td>
+													<td class="num">{e.type === 'dir' ? '—' : formatBytes(e.size)}</td>
+													<td class="date">{e.mtime ? new Date(e.mtime * 1000).toLocaleString() : '—'}</td>
+												</tr>
+											{/each}
+										</tbody>
+									</table>
+								{/if}
+							</section>
 						{:else if detailTab === 'runtime'}
 							<form class="pane" onsubmit={saveRuntime}>
 								<p class="pane-hint">
@@ -1123,6 +1254,69 @@
 		margin: 0;
 		font-size: 0.82rem;
 		color: var(--muted);
+	}
+
+	.fs-bar {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.fs-path {
+		flex: 1;
+		min-width: 0;
+		font-size: 0.78rem;
+		color: var(--muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.fs-err {
+		margin: 0;
+		color: var(--danger, #b42318);
+		font-size: 0.86rem;
+	}
+
+	.fs-table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.86rem;
+	}
+
+	.fs-table th,
+	.fs-table td {
+		padding: 0.45rem 0.4rem;
+		border-bottom: 1px solid var(--border);
+		text-align: left;
+	}
+
+	.fs-table th {
+		color: var(--muted);
+		font-size: 0.75rem;
+		font-weight: 700;
+	}
+
+	.fs-table .num,
+	.fs-table .date {
+		white-space: nowrap;
+		color: var(--muted);
+	}
+
+	.fs-item {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.fs-item.file {
+		cursor: default;
 	}
 
 	.seg {

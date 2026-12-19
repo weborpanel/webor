@@ -107,7 +107,9 @@
 	const browseDescription = $derived(
 		tree === 'errors'
 			? 'Optional HTML error pages. Create 404.html for missing files, or 50x.html when the app is down. Inline the CSS in the file.'
-			: `Browsing ${browseLabel}`
+			: tree === 'public'
+				? `Browsing ${browseLabel}. Node and binary deploys are under Serving paths → Files.`
+				: `Browsing ${browseLabel}`
 	);
 	const emptyDescription = $derived(
 		tree === 'errors'
