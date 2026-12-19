@@ -147,6 +147,32 @@ cron:
 	}
 }
 
+func TestReplaceStaticWebWithNode(t *testing.T) {
+	f, err := manifest.Parse([]byte(`
+version: 1
+site: example.com
+routes:
+  - name: web
+    path: /
+    runtime: node
+    node: "22"
+    entry: build/index.js
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := manifest.Build(f, manifest.State{
+		Exists: true,
+		Routes: []manifest.StateRoute{{Name: "web", Path: "/", Handler: "static"}},
+	}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Actions) != 1 || plan.Actions[0].Kind != "replace_route" || !plan.Actions[0].Direct {
+		t.Fatalf("actions: %+v", plan.Actions)
+	}
+}
+
 func TestChildCannotDeclareDatabase(t *testing.T) {
 	_, err := manifest.Parse([]byte("version: 1\nsite: api.example.com\nparent: example.com\ndatabases:\n  - name: main\n    engine: postgres\n"))
 	if err == nil {

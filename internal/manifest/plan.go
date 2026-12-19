@@ -88,6 +88,23 @@ func Hash(f *File, st State) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+func routeHandler(r Route) string {
+	if r.Static != "" {
+		return "static"
+	}
+	return "app"
+}
+
+func routeKind(r Route) string {
+	if r.Static != "" {
+		return "static"
+	}
+	if r.Runtime == "binary" {
+		return "binary"
+	}
+	return "node"
+}
+
 // ShortHash is the first 12 hex chars shown to the operator.
 func ShortHash(full string) string {
 	if len(full) > 12 {
@@ -116,7 +133,15 @@ func Build(f *File, st State, presentSecrets []string, prune bool) (*Plan, error
 	wantRoute := map[string]struct{}{}
 	for _, r := range f.Routes {
 		wantRoute[r.Name] = struct{}{}
-		if _, ok := haveRoute[r.Name]; ok {
+		wantHandler := routeHandler(r)
+		if have, ok := haveRoute[r.Name]; ok {
+			if strings.EqualFold(have.Handler, wantHandler) {
+				continue
+			}
+			p.Actions = append(p.Actions, Action{
+				Kind: "replace_route", Summary: "replace " + have.Handler + " path " + r.Name + " with " + routeKind(r) + " path at " + r.Path,
+				Target: r.Name, Direct: true,
+			})
 			continue
 		}
 		switch {

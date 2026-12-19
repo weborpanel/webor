@@ -14,7 +14,7 @@ The panel URL comes from the user. Never read it from the repo, the manifest, or
 Record which file justified each manifest entry. If two signals disagree, ask. Do not guess a cache or a cron from a dependency name alone.
 
 - A static build (`dist/` or `public/`) becomes a route at `/`, with `spa: true` when the app is a client router. If the folder is missing at apply time, `weborc` runs `npm ci` and `npm run build`, so the build script must write to that folder.
-- A Node entry such as `server.js` or SvelteKit `build/index.js` becomes a Node route on the path the code listens under.
+- A Node entry such as `server.js` or SvelteKit `build/index.js` becomes a Node route on the path the code listens under. A Node or binary route named `web` at `/` replaces the site's default static files route.
 - A Go module (`go.mod`) with an HTTP `cmd/` package becomes `runtime: binary`. Set `entry` to that package (`./cmd/api`) or to a built file. `weborc apply` runs `go build` for the panel CPU.
 - The process must listen on `HOST` and `PORT`. Webor injects those. If the code only reads `HTTP_ADDR` or a hard-coded `:8080`, say so and wait: either the app must honor `PORT`, or the user sets `HTTP_ADDR` to the allocated port after apply.
 - `better-sqlite3`, `sql.js`, or a Prisma SQLite datasource may become `databases[].engine: sqlite`.

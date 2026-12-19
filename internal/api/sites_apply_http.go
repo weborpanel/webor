@@ -297,20 +297,9 @@ func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *mani
 		cfg.Sites[idx].Parent = file.Parent
 	}
 	for _, route := range file.Routes {
-		if _, exists := siteRoute(cfg.Sites[idx], route.Name); exists {
-			continue
+		if err := s.upsertManifestRoute(cfg, idx, route); err != nil {
+			warnings = append(warnings, err.Error())
 		}
-		b := routeFromManifest(route)
-		if b.Handler == config.RouteHandlerApp {
-			port, err := ports.Allocate(cfg)
-			if err != nil {
-				warnings = append(warnings, err.Error())
-				continue
-			}
-			b.Port = port
-		}
-		config.NormalizeRoute(&b)
-		cfg.Sites[idx].Routes = append(cfg.Sites[idx].Routes, b)
 	}
 	for _, db := range file.Databases {
 		if db.Engine != "sqlite" {
@@ -439,6 +428,64 @@ func (s *Server) applyAppRoutes(cfg *config.Config, siteName string) []string {
 		}
 	}
 	return warnings
+}
+
+func (s *Server) upsertManifestRoute(cfg *config.Config, idx int, route manifest.Route) error {
+	want := routeFromManifest(route)
+	config.NormalizeRoute(&want)
+	existing, existingIdx, exists := cfg.Sites[idx].FindRoute(route.Name)
+	if exists {
+		config.NormalizeRoute(&existing)
+		if existing.Handler == want.Handler {
+			return nil
+		}
+	}
+	if want.Handler == config.RouteHandlerApp {
+		port, err := ports.Allocate(cfg)
+		if err != nil {
+			return err
+		}
+		want.Port = port
+		if routeOwnsRoot(want) {
+			cfg.Sites[idx].Routes = dropStaticRoot(cfg.Sites[idx].Routes, want.Name)
+			if exists {
+				_, existingIdx, exists = cfg.Sites[idx].FindRoute(route.Name)
+			}
+		}
+	} else if exists && existing.Handler == config.RouteHandlerApp {
+		_ = s.removeHTTPBackend(cfg.Sites[idx].Name, existing.Name)
+	}
+	if exists && existingIdx >= 0 {
+		cfg.Sites[idx].Routes[existingIdx] = want
+		return nil
+	}
+	cfg.Sites[idx].Routes = append(cfg.Sites[idx].Routes, want)
+	return nil
+}
+
+func routeOwnsRoot(route config.SiteRoute) bool {
+	for _, p := range route.RoutePathPrefixes() {
+		if p == "/" {
+			return true
+		}
+	}
+	return false
+}
+
+func dropStaticRoot(routes []config.SiteRoute, keepName string) []config.SiteRoute {
+	out := make([]config.SiteRoute, 0, len(routes))
+	for _, r := range routes {
+		config.NormalizeRoute(&r)
+		if strings.EqualFold(r.Name, keepName) {
+			out = append(out, r)
+			continue
+		}
+		if r.Handler == config.RouteHandlerStatic && routeOwnsRoot(r) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func routeFromManifest(route manifest.Route) config.SiteRoute {

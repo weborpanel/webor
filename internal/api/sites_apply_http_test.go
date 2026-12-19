@@ -200,6 +200,51 @@ func TestApprovalDenyExpireReplay(t *testing.T) {
 	_ = manifest.ApplyOp
 }
 
+func TestApplyNodeWebReplacesStaticCatchAll(t *testing.T) {
+	ts, _, sess, cfgPath := newApplyServer(t)
+	defer ts.Close()
+	if status, out := postApply(t, ts, sess, applyYAML, nil); status != 200 {
+		t.Fatalf("static apply: %d %+v", status, out)
+	}
+	yaml := `
+version: 1
+site: example.com
+routes:
+  - name: web
+    path: /
+    runtime: node
+    node: "22"
+    entry: build/index.js
+`
+	status, dry := postApply(t, ts, sess, yaml, map[string]any{"dry_run": true})
+	if status != 200 {
+		t.Fatalf("dry run: %d %+v", status, dry)
+	}
+	actions, _ := dry["actions"].([]any)
+	if len(actions) != 1 {
+		t.Fatalf("want replace: %+v", dry)
+	}
+	status, out := postApply(t, ts, sess, yaml, nil)
+	if status != 200 || out["code"] != float64(0) {
+		t.Fatalf("replace apply: %d %+v", status, out)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, _, ok := cfg.FindSite("example.com")
+	if !ok {
+		t.Fatal("site missing")
+	}
+	route, _, ok := site.FindRoute("web")
+	if !ok || route.Handler != config.RouteHandlerApp || route.Exec != "build/index.js" || route.Port == 0 {
+		t.Fatalf("web route: %+v", route)
+	}
+	if len(site.AppRoutes()) != 1 {
+		t.Fatalf("app routes: %+v", site.Routes)
+	}
+}
+
 func TestApplyBinaryRoute(t *testing.T) {
 	ts, _, sess, cfgPath := newApplyServer(t)
 	defer ts.Close()

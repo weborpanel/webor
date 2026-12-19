@@ -1004,7 +1004,7 @@ func (s *Server) reloadCaddyAfterDeploy() error {
 func (s *Server) ensureAppRouteReady(site config.Site, route config.SiteRoute) error {
 	config.NormalizeRoute(&route)
 	if route.Handler != config.RouteHandlerApp {
-		return nil
+		return fmt.Errorf("route %s is static; apply webor.yaml or add an app serving path", route.Name)
 	}
 	if route.HasNodeRuntime() && route.Runtime != nil && route.Runtime.Command == "" {
 		if err := s.ensureNodeRuntime(route.Runtime.Version); err != nil {
