@@ -120,6 +120,10 @@ func (s *Server) handleApplyManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	warnings := s.applyDirect(cfg, file, plan)
+	if err := s.applyRuntimeError(warnings); err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
 	if plan.Privileged {
 		ap, err := s.openApplyApproval(file.Site, plan, body.Prune)
 		if err != nil {
@@ -335,6 +339,7 @@ func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *mani
 	for _, job := range cfg.Sites[idx].Jobs {
 		_ = s.installJob(cfg.Sites[idx], job, false)
 	}
+	warnings = append(warnings, s.applyAppRoutes(cfg, file.Site)...)
 	if err := s.writeManifestEnv(cfg, file); err != nil {
 		warnings = append(warnings, "env: "+err.Error())
 	}
@@ -390,7 +395,50 @@ func (s *Server) applyPrivileged(cfg *config.Config, file *manifest.File, plan *
 	for _, c := range cfg.Sites[idx].Cron {
 		_ = s.installCronJob(cfg.Sites[idx], c)
 	}
+	if warns := s.applyAppRoutes(cfg, file.Site); len(warns) > 0 {
+		return fmt.Errorf("%s", strings.Join(warns, "; "))
+	}
 	return s.writeManifestEnv(cfg, file)
+}
+
+func (s *Server) applyRuntimeError(warnings []string) error {
+	if s.HelperSocket == "" {
+		return nil
+	}
+	for _, w := range warnings {
+		if strings.HasPrefix(w, "unit ") || strings.HasPrefix(w, "caddy: ") || strings.HasPrefix(w, "node ") {
+			return fmt.Errorf("%s", w)
+		}
+	}
+	return nil
+}
+
+func (s *Server) applyAppRoutes(cfg *config.Config, siteName string) []string {
+	var warnings []string
+	site, _, ok := cfg.FindSite(siteName)
+	if !ok {
+		return []string{"site not found"}
+	}
+	for _, route := range site.Routes {
+		if !route.Enabled || route.Handler != config.RouteHandlerApp {
+			continue
+		}
+		config.NormalizeRoute(&route)
+		if route.HasNodeRuntime() && route.Runtime != nil && route.Runtime.Command == "" {
+			if err := s.ensureNodeRuntime(route.Runtime.Version); err != nil {
+				warnings = append(warnings, "node "+route.Name+": "+err.Error())
+			}
+		}
+		if _, err := s.ensureHTTPBackend(site, route); err != nil {
+			warnings = append(warnings, "unit "+route.Name+": "+err.Error())
+		}
+	}
+	if s.CaddyConfigPath != "" {
+		if err := s.applyCaddy(cfg); err != nil {
+			warnings = append(warnings, "caddy: "+err.Error())
+		}
+	}
+	return warnings
 }
 
 func routeFromManifest(route manifest.Route) config.SiteRoute {

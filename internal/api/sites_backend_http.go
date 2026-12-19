@@ -31,7 +31,6 @@ func (s *Server) mountBackendRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sites/{name}/routes/{id}/restart", s.handleRestartBackendByID)
 	mux.HandleFunc("GET /api/sites/{name}/routes/{id}/fs", s.handleListBackendFS)
 
-
 }
 
 func backendView(domain string, b *config.SiteRoute, active bool) map[string]any {
@@ -40,18 +39,18 @@ func backendView(domain string, b *config.SiteRoute, active bool) map[string]any
 	}
 	config.NormalizeRoute(b)
 	out := map[string]any{
-		"enabled":   true,
-		"name":      b.Name,
-		"path":      b.Path,
-		"handler":   b.Handler,
-		"paths":     b.RoutePathPrefixes(),
-		"websocket": b.WebSocket,
-		"exec":      b.Exec,
-		"port":      b.Port,
-		"listen":    fmt.Sprintf("127.0.0.1:%d", b.Port),
-		"active":    active,
-		"unit":      systemd.HTTPBackendUnitName(domain, b.Name),
-		"runtime":   runtimeView(b.Runtime),
+		"enabled":      true,
+		"name":         b.Name,
+		"path":         b.Path,
+		"handler":      b.Handler,
+		"paths":        b.RoutePathPrefixes(),
+		"websocket":    b.WebSocket,
+		"exec":         b.Exec,
+		"port":         b.Port,
+		"listen":       fmt.Sprintf("127.0.0.1:%d", b.Port),
+		"active":       active,
+		"unit":         systemd.HTTPBackendUnitName(domain, b.Name),
+		"runtime":      runtimeView(b.Runtime),
 		"strip_prefix": b.StripPrefix,
 		"spa_fallback": b.SpaFallback,
 		"persist":      b.Persist,
@@ -420,13 +419,17 @@ func (s *Server) handleRestartBackendByID(w http.ResponseWriter, r *http.Request
 		s.writeErr(w, 404, "backend not found")
 		return
 	}
+	if err := s.ensureAppRouteReady(*site, b); err != nil {
+		s.writeErr(w, 400, err.Error())
+		return
+	}
 	if err := s.restartHTTPBackend(name, id); err != nil {
 		s.writeErr(w, 400, err.Error())
 		return
 	}
 	active := s.httpBackendActive(name, id)
 	s.writeJSON(w, 200, map[string]any{
-		"ok":      true,
+		"ok":    true,
 		"route": backendView(name, &b, active),
 	})
 }
@@ -804,8 +807,13 @@ func (s *Server) deployBackendBinary(w http.ResponseWriter, r *http.Request, id 
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
 		return
 	}
-	if _, _, ok := site.FindRoute(id); !ok {
+	route, _, ok := site.FindRoute(id)
+	if !ok {
 		s.writeErr(w, 400, "attach an HTTP backend before deploying")
+		return
+	}
+	if err := s.ensureAppRouteReady(*site, route); err != nil {
+		s.writeErr(w, 400, err.Error())
 		return
 	}
 
@@ -861,6 +869,10 @@ func (s *Server) deployBackendBinary(w http.ResponseWriter, r *http.Request, id 
 		s.writeErr(w, 400, err.Error())
 		return
 	}
+	if err := s.reloadCaddyAfterDeploy(); err != nil {
+		s.writeErr(w, 500, "caddy reload: "+err.Error())
+		return
+	}
 	active := s.httpBackendActive(name, id)
 	s.writeJSON(w, 200, map[string]any{
 		"ok":     true,
@@ -898,6 +910,10 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	config.NormalizeRoute(&route)
+	if err := s.ensureAppRouteReady(*site, route); err != nil {
+		s.writeErr(w, 400, err.Error())
+		return
+	}
 
 	maxBytes, limitLabel := siteUploadMax(site)
 	if err := r.ParseMultipartForm(uploadMultipartMemory); err != nil {
@@ -959,6 +975,10 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		s.writeErr(w, 400, err.Error())
 		return
 	}
+	if err := s.reloadCaddyAfterDeploy(); err != nil {
+		s.writeErr(w, 500, "caddy reload: "+err.Error())
+		return
+	}
 	active := s.httpBackendActive(name, id)
 	s.writeJSON(w, 200, map[string]any{
 		"ok":     true,
@@ -966,6 +986,33 @@ func (s *Server) deployBackendZip(w http.ResponseWriter, r *http.Request, id str
 		"id":     id,
 		"active": active,
 	})
+}
+
+func (s *Server) reloadCaddyAfterDeploy() error {
+	if s.CaddyConfigPath == "" {
+		return nil
+	}
+	sitesMu.Lock()
+	defer sitesMu.Unlock()
+	cfg, err := s.loadOrEmptyConfig()
+	if err != nil {
+		return err
+	}
+	return s.applyCaddy(cfg)
+}
+
+func (s *Server) ensureAppRouteReady(site config.Site, route config.SiteRoute) error {
+	config.NormalizeRoute(&route)
+	if route.Handler != config.RouteHandlerApp {
+		return nil
+	}
+	if route.HasNodeRuntime() && route.Runtime != nil && route.Runtime.Command == "" {
+		if err := s.ensureNodeRuntime(route.Runtime.Version); err != nil {
+			return err
+		}
+	}
+	_, err := s.ensureHTTPBackend(site, route)
+	return err
 }
 
 func (s *Server) ensureHTTPBackend(site config.Site, backend config.SiteRoute) (*helper.EnsureHTTPBackendResult, error) {

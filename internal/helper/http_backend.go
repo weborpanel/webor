@@ -43,6 +43,29 @@ func (o *Ops) ensureSiteRuntimeDir(domain string) error {
 	return nil
 }
 
+// ensureHTTPBackendUnitPresent installs the backend unit when apply wrote the route
+// but never created webor-backend-<domain>-<id>.service.
+func (o *Ops) ensureHTTPBackendUnitPresent(domain, id string) error {
+	unit := systemd.HTTPBackendUnitName(domain, id)
+	if _, err := os.Stat(filepath.Join(unitDir, unit)); err == nil {
+		return nil
+	}
+	cfg, err := config.Load(defaultConfigPath)
+	if err != nil {
+		return nil
+	}
+	site, _, ok := cfg.FindSite(domain)
+	if !ok {
+		return nil
+	}
+	route, _, ok := site.FindRoute(id)
+	if !ok {
+		return nil
+	}
+	_, err = o.EnsureHTTPBackend(site, route)
+	return err
+}
+
 // EnsureHTTPBackend writes the systemd unit and enables it for one static-site backend.
 func (o *Ops) EnsureHTTPBackend(site config.Site, backend config.SiteRoute) (*EnsureHTTPBackendResult, error) {
 	if !backend.Enabled {
@@ -115,6 +138,9 @@ func (o *Ops) RestartHTTPBackend(domain, id string) error {
 		return err
 	}
 	unit := systemd.HTTPBackendUnitName(domain, id)
+	if err := o.ensureHTTPBackendUnitPresent(domain, id); err != nil {
+		return err
+	}
 	_ = o.SystemctlResetFailed(unit)
 	if err := o.SystemctlTryRestart(unit); err != nil {
 		return err
@@ -188,6 +214,9 @@ func (o *Ops) DeployHTTPBackend(ctx context.Context, domain, id, binaryPath stri
 	}
 
 	unit := systemd.HTTPBackendUnitName(domain, id)
+	if err := o.ensureHTTPBackendUnitPresent(domain, id); err != nil {
+		return nil, err
+	}
 	_ = o.SystemctlResetFailed(unit)
 	if err := o.SystemctlTryRestart(unit); err != nil {
 		return nil, fmt.Errorf("restart backend: %w", err)
@@ -240,6 +269,9 @@ func (o *Ops) DeployHTTPBackendZip(ctx context.Context, domain, id, zipPath stri
 		return nil, fmt.Errorf("chown: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	unit := systemd.HTTPBackendUnitName(domain, id)
+	if err := o.ensureHTTPBackendUnitPresent(domain, id); err != nil {
+		return nil, err
+	}
 	_ = o.SystemctlResetFailed(unit)
 	if err := o.SystemctlTryRestart(unit); err != nil {
 		return nil, fmt.Errorf("restart backend: %w", err)

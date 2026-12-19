@@ -324,6 +324,11 @@ func runApply(args []string) int {
 		return 1
 	}
 	if !asJSON {
+		if warns, ok := out["warnings"].([]any); ok {
+			for _, w := range warns {
+				fmt.Fprintln(os.Stderr, "warning:", w)
+			}
+		}
 		fmt.Println("applied", file.Site)
 	}
 	return 0
