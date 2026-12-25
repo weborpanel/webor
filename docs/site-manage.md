@@ -43,7 +43,7 @@ Maintenance and disable are different. Maintenance answers 503 with your message
 
 The socket cannot turn HTTPS off, change one route, create or run cron, start processes, write secrets, or read logs.
 
-A `proxy` hostname has no unit of its own. A secret file for that name is never loaded into the parent app. Keep customer data in the parent process.
+A `proxy` hostname has no unit of its own. A secret file for that name is never loaded into the parent app. Keep customer data in the parent process. Caddy still writes that hostname's access log, so the log directory is group-owned by `caddy` even though no site Linux user exists.
 
 The panel still lists these hostnames. For a managed proxy tenant it shows Overview, Domains & SSL, Logs, and Settings, and it marks the site as managed by the creating app. File upload, serving paths, cron, processes, databases, cache, and deploy stay hidden because that hostname has no local site tree or unit.
 

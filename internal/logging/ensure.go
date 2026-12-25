@@ -48,10 +48,17 @@ func EnsureSiteLogsDir(domain string) error {
 		uid, gid = u.Uid, u.Gid
 	}
 	group := siteUser
-	if _, err := user.LookupGroup("caddy"); err == nil {
+	if g, err := user.LookupGroup("caddy"); err == nil {
 		group = "caddy"
-		if g, err := user.LookupGroup("caddy"); err == nil {
-			gid = g.Gid
+		gid = g.Gid
+		// Proxy tenants have no Linux site user. Caddy still writes access.log,
+		// so own the files as caddy when that account exists.
+		if uid == "" {
+			if cu, lookErr := user.Lookup("caddy"); lookErr == nil {
+				uid = cu.Uid
+			} else {
+				uid = strconv.Itoa(os.Geteuid())
+			}
 		}
 	}
 

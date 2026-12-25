@@ -35,6 +35,7 @@ func (o *Ops) EnsureProxyTenant(domain string) error {
 	if err := os.MkdirAll(sites.Root(domain), 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", sites.Root(domain), err)
 	}
+	_ = os.Chmod(sites.Root(domain), 0o755)
 	if err := logging.EnsureSiteLogsDir(domain); err != nil {
 		return fmt.Errorf("logs dir: %w", err)
 	}
