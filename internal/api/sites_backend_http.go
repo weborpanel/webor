@@ -1030,6 +1030,7 @@ func (s *Server) ensureHTTPBackend(site config.Site, backend config.SiteRoute) (
 			Port:      backend.Port,
 			Runtime:   backend.Runtime,
 			Limits:    site.Limits,
+			EnvFile:   site.EnvFile,
 		})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{
 			ID: "panel", Operation: ipc.OpEnsureHTTPBackend, Args: raw,

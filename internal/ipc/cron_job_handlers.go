@@ -18,7 +18,7 @@ func makeInstallCronJob(ops *helper.Ops) HandlerFunc {
 		if err := ValidateInstallCronJobArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		site := config.Site{Name: args.Domain, Limits: args.Limits}
+		site := config.Site{Name: args.Domain, Limits: args.Limits, EnvFile: args.EnvFile}
 		job := config.CronJob{Name: args.Job, Schedule: args.Schedule, Exec: args.Exec, Runtime: args.Runtime}
 		units, err := ops.InstallCronJob(site, job)
 		if err != nil {
@@ -57,7 +57,7 @@ func makeEnableCronTimer(ops *helper.Ops) HandlerFunc {
 		if err := ValidateEnableCronTimerArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		site := config.Site{Name: args.Domain, Limits: args.Limits}
+		site := config.Site{Name: args.Domain, Limits: args.Limits, EnvFile: args.EnvFile}
 		job := config.CronJob{Name: args.Job, Schedule: args.Schedule, Exec: args.Exec, Runtime: args.Runtime}
 		if err := ops.EnableCronTimer(site, job); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
@@ -149,7 +149,7 @@ func makeInstallJob(ops *helper.Ops) HandlerFunc {
 		if err := ValidateInstallJobArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		site := config.Site{Name: args.Domain, Limits: args.Limits}
+		site := config.Site{Name: args.Domain, Limits: args.Limits, EnvFile: args.EnvFile}
 		job := config.Job{Name: args.Job, Exec: args.Exec, Runtime: args.Runtime}
 		units, err := ops.InstallJobUnit(site, job, args.Start)
 		if err != nil {

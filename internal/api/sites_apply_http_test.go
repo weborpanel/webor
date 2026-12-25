@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/weborpanel/webor/internal/api"
@@ -290,5 +291,44 @@ func TestApplyPostgresIsPrivileged(t *testing.T) {
 	status, out := postApply(t, ts, sess, yaml, map[string]any{"dry_run": true})
 	if status != 200 || out["privileged"] != true {
 		t.Fatalf("dry run: %d %+v", status, out)
+	}
+}
+
+func TestApplyCopiesSecretIntoEnvKey(t *testing.T) {
+	ts, _, sess, cfgPath := newApplyServer(t)
+	defer ts.Close()
+	if status, out := postApply(t, ts, sess, applyYAML, nil); status != 200 {
+		t.Fatalf("setup: %d %+v", status, out)
+	}
+	status, _, raw := envReq(t, ts, "POST", "/api/sites/example.com/secrets", sess, map[string]any{
+		"key": "DATABASE_URL", "value": "postgres://example",
+	})
+	if status != 200 {
+		t.Fatalf("secret: %d %s", status, raw)
+	}
+	yaml := applyYAML + "env:\n  APP_DATABASE_URL: ${secret.DATABASE_URL}\n"
+	status, out := postApply(t, ts, sess, yaml, nil)
+	if status != 200 || out["code"] != float64(0) {
+		t.Fatalf("apply: %d %+v", status, out)
+	}
+	secretFile := filepath.Join(filepath.Dir(cfgPath), "secrets", "example.com.env")
+	data, err := os.ReadFile(secretFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "DATABASE_URL=postgres://example") {
+		t.Fatalf("secret missing from env file")
+	}
+	if !strings.Contains(text, "APP_DATABASE_URL=postgres://example") {
+		t.Fatalf("secret was not copied onto APP_DATABASE_URL")
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, _, ok := cfg.FindSite("example.com")
+	if !ok || site.EnvFile == "" {
+		t.Fatalf("env_file not set: %+v", site)
 	}
 }

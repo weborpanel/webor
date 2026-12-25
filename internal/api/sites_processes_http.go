@@ -400,7 +400,7 @@ func (s *Server) deployProcessUpload(w http.ResponseWriter, r *http.Request, zip
 func (s *Server) installJob(site config.Site, job config.Job, start bool) error {
 	if s.HelperSocket != "" {
 		raw, _ := json.Marshal(ipc.InstallJobArgs{
-			Domain: site.Name, Job: job.Name, Exec: job.Exec, Runtime: job.Runtime, Start: start, Limits: site.Limits,
+			Domain: site.Name, Job: job.Name, Exec: job.Exec, Runtime: job.Runtime, Start: start, Limits: site.Limits, EnvFile: site.EnvFile,
 		})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpInstallJob, Args: raw})
 		if err != nil {

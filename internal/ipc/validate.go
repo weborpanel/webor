@@ -627,7 +627,7 @@ func ValidateInstallCronJobArgs(a InstallCronJobArgs) error {
 			return fmt.Errorf("schedule must have 5 cron fields")
 		}
 	}
-	return nil
+	return ValidateSiteEnvFile(a.Domain, a.EnvFile)
 }
 
 // ValidateRemoveCronJobArgs validates RemoveCronJob.
@@ -650,7 +650,7 @@ func ValidateEnableCronTimerArgs(a EnableCronTimerArgs) error {
 	if len(fields) != 5 {
 		return fmt.Errorf("schedule must have 5 cron fields")
 	}
-	return nil
+	return ValidateSiteEnvFile(a.Domain, a.EnvFile)
 }
 
 // ValidateDisableCronTimerArgs validates DisableCronTimer.
@@ -705,7 +705,7 @@ func ValidateInstallJobArgs(a InstallJobArgs) error {
 	if strings.Contains(a.Exec, "\n") || strings.Contains(a.Exec, "\r") {
 		return fmt.Errorf("invalid exec")
 	}
-	return nil
+	return ValidateSiteEnvFile(a.Domain, a.EnvFile)
 }
 
 // ValidateRemoveJobArgs validates RemoveJob.
@@ -1043,6 +1043,31 @@ func ValidateEnsureHTTPBackendArgs(a EnsureHTTPBackendArgs) error {
 	}
 	if err := config.ValidateBackendRuntime(a.Runtime); err != nil {
 		return err
+	}
+	return ValidateSiteEnvFile(a.Domain, a.EnvFile)
+}
+
+// ValidateSiteEnvFile allows an empty path, a site-root .env, or
+// .../secrets/<domain>.env. The helper loads that file into the unit.
+func ValidateSiteEnvFile(domain, envFile string) error {
+	envFile = strings.TrimSpace(envFile)
+	if envFile == "" {
+		return nil
+	}
+	if strings.ContainsAny(envFile, "\n\r\x00") || strings.Contains(envFile, "..") {
+		return fmt.Errorf("invalid env_file")
+	}
+	if !filepath.IsAbs(envFile) {
+		if envFile != ".env" {
+			return fmt.Errorf("relative env_file must be .env")
+		}
+		return nil
+	}
+	if filepath.Base(envFile) != strings.ToLower(strings.TrimSpace(domain))+".env" {
+		return fmt.Errorf("env_file must be named for the site")
+	}
+	if filepath.Base(filepath.Dir(envFile)) != "secrets" {
+		return fmt.Errorf("env_file must be under secrets/")
 	}
 	return nil
 }

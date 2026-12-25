@@ -34,9 +34,13 @@ func (s *Server) writeManifestEnv(cfg *config.Config, file *manifest.File) error
 		}
 		owner = parent
 	}
+	secrets, _, err := s.readEnvMap(file.Site)
+	if err != nil {
+		return err
+	}
 	values := map[string]string{}
 	for key, ref := range file.Env {
-		val, skip, err := s.resolveEnvRef(owner, ref)
+		val, skip, err := s.resolveEnvRef(owner, ref, secrets)
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
@@ -51,11 +55,16 @@ func (s *Server) writeManifestEnv(cfg *config.Config, file *manifest.File) error
 	return upsertEnvFile(s.secretPath(file.Site), values)
 }
 
-func (s *Server) resolveEnvRef(owner config.Site, ref string) (string, bool, error) {
+func (s *Server) resolveEnvRef(owner config.Site, ref string, secrets map[string]string) (string, bool, error) {
 	ref = strings.TrimSpace(ref)
 	switch {
-	case strings.HasPrefix(ref, "${secret."):
-		return "", true, nil
+	case strings.HasPrefix(ref, "${secret.") && strings.HasSuffix(ref, "}"):
+		name := strings.TrimSuffix(strings.TrimPrefix(ref, "${secret."), "}")
+		val, ok := secrets[name]
+		if !ok || val == "" {
+			return "", true, nil
+		}
+		return val, false, nil
 	case ref == "${cache.url}":
 		domain := owner.Name
 		sec, err := valkey.ReadSecret(valkey.SecretPath(s.stateDir(), domain))

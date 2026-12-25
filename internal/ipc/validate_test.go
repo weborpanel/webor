@@ -126,6 +126,27 @@ func TestValidateDeployAppGitArgs(t *testing.T) {
 	}
 }
 
+func TestValidateSiteEnvFile(t *testing.T) {
+	if err := ipc.ValidateSiteEnvFile("example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipc.ValidateSiteEnvFile("example.com", ".env"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipc.ValidateSiteEnvFile("example.com", "/var/lib/webor/secrets/example.com.env"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipc.ValidateSiteEnvFile("example.com", "/tmp/example.com.env"); err == nil {
+		t.Fatal("expected secrets dir rejection")
+	}
+	if err := ipc.ValidateSiteEnvFile("example.com", "/var/lib/webor/secrets/other.com.env"); err == nil {
+		t.Fatal("expected site name rejection")
+	}
+	if err := ipc.ValidateSiteEnvFile("example.com", "../secrets/example.com.env"); err == nil {
+		t.Fatal("expected .. rejection")
+	}
+}
+
 func TestValidateDeleteSiteUserArgs(t *testing.T) {
 	if err := ipc.ValidateDeleteSiteUserArgs(ipc.DeleteSiteUserArgs{Domain: "example.com"}); err != nil {
 		t.Fatal(err)

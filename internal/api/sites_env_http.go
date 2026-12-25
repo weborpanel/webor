@@ -301,3 +301,17 @@ func (s *Server) applySiteEnv(siteName string) error {
 	}
 	return nil
 }
+
+func (s *Server) reloadSiteEnvProcesses(site config.Site) {
+	for _, route := range site.AppRoutes() {
+		if s.httpBackendActive(site.Name, route.Name) {
+			_ = s.restartHTTPBackend(site.Name, route.Name)
+		}
+	}
+	for _, job := range site.Jobs {
+		st, _ := s.jobStatus(site.Name, job.Name)
+		if st != nil && st.Active {
+			_ = s.restartJob(site.Name, job.Name)
+		}
+	}
+}

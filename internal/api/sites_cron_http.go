@@ -512,7 +512,7 @@ func (s *Server) stageUpload(w http.ResponseWriter, r *http.Request, site *confi
 func (s *Server) installCronJob(site config.Site, job config.CronJob) error {
 	if s.HelperSocket != "" {
 		raw, _ := json.Marshal(ipc.InstallCronJobArgs{
-			Domain: site.Name, Job: job.Name, Schedule: job.Schedule, Exec: job.Exec, Runtime: job.Runtime, Limits: site.Limits,
+			Domain: site.Name, Job: job.Name, Schedule: job.Schedule, Exec: job.Exec, Runtime: job.Runtime, Limits: site.Limits, EnvFile: site.EnvFile,
 		})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpInstallCronJob, Args: raw})
 		if err != nil {
@@ -545,7 +545,7 @@ func (s *Server) removeCronJob(domain, job string) error {
 func (s *Server) enableCronTimer(site config.Site, job config.CronJob) error {
 	if s.HelperSocket != "" {
 		raw, _ := json.Marshal(ipc.EnableCronTimerArgs{
-			Domain: site.Name, Job: job.Name, Schedule: job.Schedule, Exec: job.Exec, Runtime: job.Runtime, Limits: site.Limits,
+			Domain: site.Name, Job: job.Name, Schedule: job.Schedule, Exec: job.Exec, Runtime: job.Runtime, Limits: site.Limits, EnvFile: site.EnvFile,
 		})
 		resp, err := ipc.Call(s.HelperSocket, ipc.Request{ID: "panel", Operation: ipc.OpEnableCronTimer, Args: raw})
 		if err != nil {

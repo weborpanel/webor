@@ -310,6 +310,7 @@ type InstallCronJobArgs struct {
 	Exec     string              `json:"exec"`
 	Runtime  *config.SiteRuntime `json:"runtime,omitempty"`
 	Limits   config.Limits       `json:"limits,omitempty"`
+	EnvFile  string              `json:"env_file,omitempty"`
 }
 
 // RemoveCronJobArgs removes cron service + timer units.
@@ -326,6 +327,7 @@ type EnableCronTimerArgs struct {
 	Exec     string              `json:"exec"`
 	Runtime  *config.SiteRuntime `json:"runtime,omitempty"`
 	Limits   config.Limits       `json:"limits,omitempty"`
+	EnvFile  string              `json:"env_file,omitempty"`
 }
 
 // DisableCronTimerArgs disables the cron timer only.
@@ -364,6 +366,7 @@ type InstallJobArgs struct {
 	Runtime *config.SiteRuntime `json:"runtime,omitempty"`
 	Start   bool                `json:"start,omitempty"`
 	Limits  config.Limits       `json:"limits,omitempty"`
+	EnvFile string              `json:"env_file,omitempty"`
 }
 
 // RemoveJobArgs removes a long-running process unit.
@@ -590,6 +593,7 @@ type EnsureHTTPBackendArgs struct {
 	Port      int                 `json:"port"`
 	Runtime   *config.SiteRuntime `json:"runtime,omitempty"`
 	Limits    config.Limits       `json:"limits,omitempty"`
+	EnvFile   string              `json:"env_file,omitempty"`
 }
 
 // RemoveHTTPBackendArgs stops and removes the HTTP backend unit.

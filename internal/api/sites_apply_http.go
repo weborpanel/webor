@@ -331,6 +331,10 @@ func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *mani
 	warnings = append(warnings, s.applyAppRoutes(cfg, file.Site)...)
 	if err := s.writeManifestEnv(cfg, file); err != nil {
 		warnings = append(warnings, "env: "+err.Error())
+	} else if len(file.Env) > 0 {
+		if site, _, ok := cfg.FindSite(file.Site); ok {
+			s.reloadSiteEnvProcesses(site)
+		}
 	}
 	_ = plan
 	return warnings
@@ -387,7 +391,15 @@ func (s *Server) applyPrivileged(cfg *config.Config, file *manifest.File, plan *
 	if warns := s.applyAppRoutes(cfg, file.Site); len(warns) > 0 {
 		return fmt.Errorf("%s", strings.Join(warns, "; "))
 	}
-	return s.writeManifestEnv(cfg, file)
+	if err := s.writeManifestEnv(cfg, file); err != nil {
+		return err
+	}
+	if len(file.Env) > 0 {
+		if site, _, ok := cfg.FindSite(file.Site); ok {
+			s.reloadSiteEnvProcesses(site)
+		}
+	}
+	return nil
 }
 
 func (s *Server) applyRuntimeError(warnings []string) error {
