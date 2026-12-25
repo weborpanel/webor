@@ -27,6 +27,7 @@ func Handlers(ops *helper.Ops, store *auth.Store, log *audit.Logger) map[string]
 	}
 	h := map[string]HandlerFunc{
 		OpCreateSiteUser:         makeCreateSiteUser(ops),
+		OpEnsureProxyTenant:      makeEnsureProxyTenant(ops),
 		OpDeleteSiteUser:         makeDeleteSiteUser(ops, store, log),
 		OpWritePublicFile:        makeWritePublicFile(ops),
 		OpListPublicDir:          makeListPublicDir(ops),
@@ -118,6 +119,22 @@ func Handlers(ops *helper.Ops, store *auth.Store, log *audit.Logger) map[string]
 		OpSetPanelListenHost:     makeSetPanelListenHost(ops, log),
 	}
 	return h
+}
+
+func makeEnsureProxyTenant(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args CreateSiteUserArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateCreateSiteUserArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		if err := ops.EnsureProxyTenant(args.Domain); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		return Response{ID: req.ID, OK: true}
+	}
 }
 
 func makeCreateSiteUser(ops *helper.Ops) HandlerFunc {

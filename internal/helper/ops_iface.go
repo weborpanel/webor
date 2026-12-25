@@ -6,6 +6,7 @@ import "context"
 // *Ops (in-process, lab/root) and ipc.SiteClient both implement it.
 type SiteFS interface {
 	CreateSiteUser(domain string) error
+	EnsureProxyTenant(domain string) error
 	WritePublicFile(domain, relPath string, data []byte) error
 	ReloadCaddy(ctx context.Context, configPath string) error
 }

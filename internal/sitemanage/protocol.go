@@ -16,13 +16,14 @@ const EnvSocket = "WEBOR_MANAGE_SOCKET"
 
 // Operations (allowlist).
 const (
-	OpStatus         = "Status"
-	OpSetMaintenance = "SetMaintenance"
-	OpSetEnabled     = "SetEnabled"
-	OpAddSubdomain   = "AddSubdomain"
-	OpListSubdomains = "ListSubdomains"
-	OpDNSCheck       = "DNSCheck"
-	OpSetHTTPS       = "SetHTTPS"
+	OpStatus          = "Status"
+	OpSetMaintenance  = "SetMaintenance"
+	OpSetEnabled      = "SetEnabled"
+	OpAddSubdomain    = "AddSubdomain"
+	OpRemoveSubdomain = "RemoveSubdomain"
+	OpListSubdomains  = "ListSubdomains"
+	OpDNSCheck        = "DNSCheck"
+	OpSetHTTPS        = "SetHTTPS"
 )
 
 // Request is one JSON line/object from a site app.

@@ -1,5 +1,6 @@
 import { createContext } from 'svelte';
 import { api, errorMessage } from '#lib/api.ts';
+import { isManagedProxy, siteNavHint, type SiteNavHint } from '#lib/siteNav.ts';
 import type { SiteConfig } from '#lib/types.ts';
 
 /** Config for the site being viewed, loaded once by sites/[name]/+layout and shared with its tabs. */
@@ -22,6 +23,13 @@ export class SiteState {
 	cron = $derived(this.site?.cron ?? []);
 	jobs = $derived(this.site?.jobs ?? []);
 	exists = $derived(!!this.site);
+	managedBy = $derived((this.site?.managed_by || '').trim());
+	proxyOnly = $derived(!!this.site?.proxy_only);
+	managedProxy = $derived(isManagedProxy({ managed_by: this.managedBy, proxy_only: this.proxyOnly }));
+	navHint = $derived.by(
+		(): SiteNavHint =>
+			siteNavHint({ type: this.type, managed_by: this.managedBy, proxy_only: this.proxyOnly })
+	);
 
 	async load(name = this.name) {
 		if (name !== this.name) this.site = null;

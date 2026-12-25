@@ -29,6 +29,9 @@ func ResolveSite(cfg *config.Config, uid uint32) (domain string, username string
 	}
 	var match string
 	for _, site := range cfg.Sites {
+		if config.IsProxyOnly(site) {
+			continue
+		}
 		if sites.Username(site.Name) == username {
 			if match != "" {
 				return "", "", fmt.Errorf("username %s maps to multiple sites", username)

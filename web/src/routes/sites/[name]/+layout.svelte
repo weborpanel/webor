@@ -7,7 +7,7 @@
 	import Skeleton from '#lib/components/Skeleton.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { SiteState, setSite } from '#lib/site/context.svelte.ts';
-	import { siteSections } from '#lib/siteNav.ts';
+	import { siteSectionKey, siteSections } from '#lib/siteNav.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
 	import { overview, recentSites } from '#lib/stores/overview.svelte.ts';
 	import type { LayoutProps } from './$types';
@@ -30,8 +30,14 @@
 
 	let summary = $derived(overview.sites.find((s) => s.name.toLowerCase() === name.toLowerCase()));
 	let status = $derived(summary ? siteStatus(summary) : null);
-	let tabs = $derived(siteSections(name, site.type));
+	let tabs = $derived(siteSections(name, site.navHint));
 	let visitUrl = $derived(`${site.https ? 'https' : 'http'}://${name}`);
+	let hiddenSection = $derived.by(() => {
+		if (!site.managedProxy) return false;
+		const key = siteSectionKey(page.url.pathname, name);
+		return !tabs.some((t) => t.key === key);
+	});
+	let managedHref = $derived(site.managedBy ? `/sites/${encodeURIComponent(site.managedBy)}` : '');
 </script>
 
 <svelte:head>
@@ -71,7 +77,13 @@
 							subdomain of <a href={`/sites/${encodeURIComponent(site.parent)}`}>{site.parent}</a>
 						</span>
 					{/if}
-					<code class="path">/srv/sites/{name}/{site.isApp ? '' : `${site.root}/`}</code>
+					{#if site.managedProxy}
+						<span class="wbr-badge info">
+							managed by <a href={managedHref}>{site.managedBy}</a>
+						</span>
+					{:else}
+						<code class="path">/srv/sites/{name}/{site.isApp ? '' : `${site.root}/`}</code>
+					{/if}
 				</div>
 			</div>
 		</div>
@@ -79,13 +91,33 @@
 			<a class="wbr-btn wbr-btn-ghost" href={visitUrl} target="_blank" rel="noopener noreferrer">
 				<Icon name="external" size={15} /> Visit
 			</a>
-			<a class="wbr-btn" href={site.href('/files')}><Icon name="upload" size={15} /> Upload</a>
+			{#if !site.managedProxy}
+				<a class="wbr-btn" href={site.href('/files')}><Icon name="upload" size={15} /> Upload</a>
+			{/if}
 		</div>
 	</header>
 
+	{#if site.managedProxy}
+		<p class="managed-banner" role="status">
+			This hostname is reverse-proxied and managed by
+			<a href={managedHref}>{site.managedBy}</a>. Use Domains & SSL for DNS and HTTPS. Files, deploys, and
+			processes live on the managing app.
+		</p>
+	{/if}
+
 	<Tabs items={tabs} label={`${name} sections`} />
 
-	{@render children()}
+	{#if hiddenSection}
+		<EmptyState
+			icon="globe"
+			title="Managed hostname"
+			description="This section does not apply. The creating app owns files and processes for this hostname."
+		>
+			<a class="wbr-btn" href={site.href()}>Back to overview</a>
+		</EmptyState>
+	{:else}
+		{@render children()}
+	{/if}
 {/if}
 
 <style>
@@ -162,5 +194,18 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;
+	}
+
+	.managed-banner {
+		margin: 0 0 0.85rem;
+		padding: 0.7rem 0.9rem;
+		border-radius: var(--radius-sm);
+		background: var(--accent-soft);
+		color: var(--text);
+		font-size: 0.9rem;
+	}
+
+	.managed-banner a {
+		font-weight: 700;
 	}
 </style>

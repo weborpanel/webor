@@ -13,6 +13,7 @@ const DefaultSocketPath = "/run/webor/helper.sock"
 // Operation names for the helper allowlist surface.
 const (
 	OpCreateSiteUser         = "CreateSiteUser"
+	OpEnsureProxyTenant      = "EnsureProxyTenant"
 	OpDeleteSiteUser         = "DeleteSiteUser"
 	OpWritePublicFile        = "WritePublicFile"
 	OpListPublicDir          = "ListPublicDir"

@@ -27,9 +27,11 @@
 			list.push({ value: 'app', label: site.socketProxy ? 'Proxyd' : 'App' });
 			if (site.socketProxy) list.push({ value: 'backend', label: 'Backend' });
 		}
-		const apis = apiRoutes.filter((b) => b.enabled !== false && b.name);
-		for (const b of apis) {
-			list.push({ value: `api-${streamSlug(b.name!)}`, label: `API · ${b.path || b.name}` });
+		if (!site.managedProxy) {
+			const apis = apiRoutes.filter((b) => b.enabled !== false && b.name);
+			for (const b of apis) {
+				list.push({ value: `api-${streamSlug(b.name!)}`, label: `API · ${b.path || b.name}` });
+			}
 		}
 		for (const c of site.cron) list.push({ value: `cron-${streamSlug(c)}`, label: `Cron · ${c}` });
 		for (const j of site.jobs) list.push({ value: `job-${streamSlug(j)}`, label: `Job · ${j}` });
@@ -37,7 +39,7 @@
 	});
 
 	async function loadRoutes() {
-		if (site.isApp) return;
+		if (site.isApp || site.managedProxy) return;
 		try {
 			const r = await request<{ routes?: RouteInfo[] }>(site.path('/routes'));
 			if (r.ok) apiRoutes = r.data.routes ?? [];
@@ -57,11 +59,19 @@
 <div class="head">
 	<div>
 		<h2>Logs</h2>
-		<p>Stream tails for this site. Manage files under <code>logs/</code> in Files.</p>
+		<p>
+			{#if site.managedProxy}
+				Access logs for this reverse-proxied hostname.
+			{:else}
+				Stream tails for this site. Manage files under <code>logs/</code> in Files.
+			{/if}
+		</p>
 	</div>
-	<a class="wbr-btn wbr-btn-ghost" href={site.href('/files?tree=logs')}>
-		Open folder
-	</a>
+	{#if !site.managedProxy}
+		<a class="wbr-btn wbr-btn-ghost" href={site.href('/files?tree=logs')}>
+			Open folder
+		</a>
+	{/if}
 </div>
 
 {#if !ready}
@@ -72,7 +82,7 @@
 		title="No streams to show"
 		description="Access logs are always available for static sites. Add an API, cron entry, or job for more streams."
 	>
-		{#if !site.isApp}
+		{#if !site.isApp && !site.managedProxy}
 			<a class="wbr-btn" href={site.href('/api')}>Add a serving path</a>
 		{/if}
 	</EmptyState>

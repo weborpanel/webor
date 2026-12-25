@@ -40,21 +40,21 @@ type Panel struct {
 
 // Site describes one hosted site or app.
 type Site struct {
-	Name             string            `yaml:"name"`
-	Parent           string            `yaml:"parent,omitempty"` // subdomain of this parent site
-	Aliases          []string          `yaml:"aliases,omitempty"`
-	Type             string            `yaml:"type"` // static | app | container
-	Root             string            `yaml:"root,omitempty"`
-	Git              string            `yaml:"git,omitempty"`     // clone URL
-	GitRef           string            `yaml:"git_ref,omitempty"` // branch/tag
-	SourceDir        string            `yaml:"source_dir,omitempty"`
-	BuildCommand     string            `yaml:"build_command,omitempty"`
-	Exec             string            `yaml:"exec,omitempty"`
-	Runtime          *SiteRuntime      `yaml:"runtime,omitempty"` // optional Node (managed or BYO)
-	SocketActivation bool              `yaml:"socket_activation,omitempty"`
-	SocketProxy      bool              `yaml:"socket_proxy,omitempty"` // proxyd + private backend (non-LISTEN_FDS apps)
-	IdleTimeout      string            `yaml:"idle_timeout,omitempty"`
-	EnvFile          string            `yaml:"env_file,omitempty"`
+	Name             string       `yaml:"name"`
+	Parent           string       `yaml:"parent,omitempty"` // subdomain of this parent site
+	Aliases          []string     `yaml:"aliases,omitempty"`
+	Type             string       `yaml:"type"` // static | app | container
+	Root             string       `yaml:"root,omitempty"`
+	Git              string       `yaml:"git,omitempty"`     // clone URL
+	GitRef           string       `yaml:"git_ref,omitempty"` // branch/tag
+	SourceDir        string       `yaml:"source_dir,omitempty"`
+	BuildCommand     string       `yaml:"build_command,omitempty"`
+	Exec             string       `yaml:"exec,omitempty"`
+	Runtime          *SiteRuntime `yaml:"runtime,omitempty"` // optional Node (managed or BYO)
+	SocketActivation bool         `yaml:"socket_activation,omitempty"`
+	SocketProxy      bool         `yaml:"socket_proxy,omitempty"` // proxyd + private backend (non-LISTEN_FDS apps)
+	IdleTimeout      string       `yaml:"idle_timeout,omitempty"`
+	EnvFile          string       `yaml:"env_file,omitempty"`
 	// Database is legacy singular engine; migrated into Databases on load.
 	Database  string         `yaml:"database,omitempty"`
 	Databases []SiteDatabase `yaml:"databases,omitempty"`
@@ -72,11 +72,13 @@ type Site struct {
 	Zone bool `yaml:"zone,omitempty"`
 	// ManagedBy is the site-manage caller that created this tenant (empty = dashboard/YAML).
 	ManagedBy string `yaml:"managed_by,omitempty"`
-	Routes []SiteRoute `yaml:"routes,omitempty"` // path handlers (static files and/or apps)
-	Limits Limits      `yaml:"limits,omitempty"`
-	Cron    []CronJob    `yaml:"cron,omitempty"`
-	Jobs    []Job        `yaml:"jobs,omitempty"` // long-running Type=simple services
-	Extra   map[string]string `yaml:"extra,omitempty"`
+	// SiteManage holds dashboard-granted site-manage settings for this caller or zone.
+	SiteManage *SiteManage       `yaml:"site_manage,omitempty"`
+	Routes     []SiteRoute       `yaml:"routes,omitempty"` // path handlers (static files and/or apps)
+	Limits     Limits            `yaml:"limits,omitempty"`
+	Cron       []CronJob         `yaml:"cron,omitempty"`
+	Jobs       []Job             `yaml:"jobs,omitempty"` // long-running Type=simple services
+	Extra      map[string]string `yaml:"extra,omitempty"`
 }
 
 // Limits are per-site resource caps.
@@ -246,6 +248,8 @@ func (c *Config) Validate() error {
 		if err := ValidateSiteRoutes(s.Type, s.Routes); err != nil {
 			return fmt.Errorf("%s: %w", prefix, err)
 		}
+		NormalizeSiteManage(&c.Sites[i])
+		s = c.Sites[i]
 		if s.Runtime != nil {
 			NormalizeRuntime(s.Runtime)
 			if err := ValidateSiteRuntime(s.Type, s.Runtime); err != nil {
@@ -330,6 +334,9 @@ func (c *Config) Validate() error {
 			if _, ok := byName[mb]; !ok {
 				return fmt.Errorf("sites[%d].managed_by: unknown site %q", i, s.ManagedBy)
 			}
+		}
+		if err := validateSiteManage(c, i, s, byName); err != nil {
+			return err
 		}
 	}
 	seenPorts := map[int]string{}
@@ -439,6 +446,11 @@ func BuildPanelDomain(label, apex string) (string, error) {
 }
 
 func validateDomainLabel(label string) error {
+	return ValidateDomainLabel(label)
+}
+
+// ValidateDomainLabel checks a single DNS label (RFC 1035 / 63 chars).
+func ValidateDomainLabel(label string) error {
 	n := strings.TrimSpace(label)
 	if n == "" {
 		return fmt.Errorf("empty label")

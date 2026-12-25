@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import Icon from './Icon.svelte';
 	import { theme } from '#lib/stores/theme.svelte.ts';
-	import { siteFromPath, siteSections } from '#lib/siteNav.ts';
+	import { siteFromPath, siteNavHint, siteSections } from '#lib/siteNav.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
 
 	type Props = {
@@ -31,8 +31,8 @@
 		if (path === '/backups') return [{ label: 'Backups' }];
 		const site = siteFromPath(path);
 		if (site) {
-			const type = overview.sites.find((s) => s.name.toLowerCase() === site.toLowerCase())?.type;
-			const sections = siteSections(site, type);
+			const found = overview.sites.find((s) => s.name.toLowerCase() === site.toLowerCase());
+			const sections = siteSections(site, siteNavHint(found));
 			const base = sections[0].href;
 			const section = sections.find((s) => s.key !== 'overview' && (path === s.href || path.startsWith(`${s.href}/`)));
 			const out: Crumb[] = [{ label: 'Sites', href: '/sites' }, { label: site, href: section ? base : undefined }];

@@ -36,6 +36,8 @@ type overviewSite struct {
 	Name           string          `json:"name"`
 	Type           string          `json:"type"`
 	Parent         string          `json:"parent,omitempty"`
+	ManagedBy      string          `json:"managed_by,omitempty"`
+	ProxyOnly      bool            `json:"proxy_only,omitempty"`
 	HTTPS          bool            `json:"https"`
 	SocketProxy    bool            `json:"socket_proxy,omitempty"`
 	DatabaseCount  int             `json:"database_count"`
@@ -90,6 +92,8 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			Name:           site.Name,
 			Type:           site.Type,
 			Parent:         site.Parent,
+			ManagedBy:      site.ManagedBy,
+			ProxyOnly:      config.IsProxyOnly(site),
 			HTTPS:          site.HTTPS,
 			SocketProxy:    site.SocketProxy,
 			DatabaseCount:  len(site.Databases),

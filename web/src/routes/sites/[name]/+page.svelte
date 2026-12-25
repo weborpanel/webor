@@ -76,6 +76,25 @@
 	type Step = { key: string; label: string; done: boolean | null; href: string; icon: IconName; hint: string };
 
 	let steps = $derived.by((): Step[] => {
+		const dnsHttps: Step[] = [
+			{
+				key: 'dns',
+				label: 'Point DNS at this server',
+				done: site.https ? true : null,
+				href: site.href('/domains'),
+				icon: 'globe',
+				hint: 'Run the DNS check'
+			},
+			{
+				key: 'https',
+				label: 'Enable HTTPS',
+				done: site.https,
+				href: site.href('/domains'),
+				icon: 'lock',
+				hint: "Free certificate from Let's Encrypt"
+			}
+		];
+		if (site.managedProxy) return dnsHttps;
 		const list: Step[] = [];
 		list.push({
 			key: 'upload',
@@ -95,40 +114,21 @@
 				hint: 'Optional API or SSR process'
 			});
 		}
-		list.push(
-			{
-				key: 'dns',
-				label: 'Point DNS at this server',
-				done: site.https ? true : null,
-				href: site.href('/domains'),
-				icon: 'globe',
-				hint: 'Run the DNS check'
-			},
-			{
-				key: 'https',
-				label: 'Enable HTTPS',
-				done: site.https,
-				href: site.href('/domains'),
-				icon: 'lock',
-				hint: "Free certificate from Let's Encrypt"
-			},
-			{
-				key: 'db',
-				label: 'Attach a database',
-				done: dbCount == null ? null : dbCount > 0,
-				href: site.href('/databases'),
-				icon: 'database',
-				hint: 'SQLite, Postgres or MariaDB (optional)'
-			},
-			{
-				key: 'cache',
-				label: 'Attach a cache',
-				done: cacheAttached,
-				href: site.href('/cache'),
-				icon: 'zap',
-				hint: 'Install Valkey as root, then attach (optional)'
-			}
-		);
+		list.push(...dnsHttps, {
+			key: 'db',
+			label: 'Attach a database',
+			done: dbCount == null ? null : dbCount > 0,
+			href: site.href('/databases'),
+			icon: 'database',
+			hint: 'SQLite, Postgres or MariaDB (optional)'
+		}, {
+			key: 'cache',
+			label: 'Attach a cache',
+			done: cacheAttached,
+			href: site.href('/cache'),
+			icon: 'zap',
+			hint: 'Install Valkey as root, then attach (optional)'
+		});
 		return list;
 	});
 
@@ -201,7 +201,7 @@
 	}
 
 	function evaluateSetup() {
-		if (site.isApp) {
+		if (site.isApp || site.managedProxy) {
 			showSetup = false;
 			return;
 		}
@@ -232,10 +232,14 @@
 	}
 
 	onMount(() => {
+		void overview.ensure(30_000);
+		if (site.managedProxy) {
+			evaluateSetup();
+			return poll(() => void overview.refresh(), 60_000);
+		}
 		void loadResources();
 		void loadExtras().then(() => evaluateSetup());
 		void metrics.load();
-		void overview.ensure(30_000);
 		return poll(() => {
 			void metrics.load();
 			void overview.refresh();
@@ -245,9 +249,18 @@
 
 <div class="layout">
 	<div class="main">
-		{#if showSetup && !site.isApp}
+		{#if showSetup && !site.isApp && !site.managedProxy}
 			<SiteSetupWizard ondone={onSetupDone} />
 		{/if}
+		{#if site.managedProxy}
+			<Card title="Managed proxy" description="This hostname has no local files or process">
+				<p class="managed-copy">
+					Requests are reverse-proxied for the app
+					<a href={`/sites/${encodeURIComponent(site.managedBy)}`}>{site.managedBy}</a>. DNS and HTTPS stay
+					on this hostname. Deleting it here can be undone only if that app recreates the host.
+				</p>
+			</Card>
+		{:else}
 		<Card title="Resources" description="Live usage compared with this site's limits">
 			{#snippet actions()}
 				<button
@@ -333,6 +346,7 @@
 				<Skeleton height="150px" radius="10px" />
 			{/if}
 		</Card>
+		{/if}
 	</div>
 
 	<aside class="side">
@@ -357,64 +371,72 @@
 
 		<Card title="Details">
 			<ul class="wbr-facts">
-				<li><span>Type</span> <strong>{site.type}</strong></li>
-				<li><span>Home</span> <code>/srv/sites/{site.name}/</code></li>
-				{#if !site.isApp}
+				<li><span>Type</span> <strong>{site.managedProxy ? 'managed proxy' : site.type}</strong></li>
+				{#if site.managedProxy}
 					<li>
-						<span>Web root</span>
-						<code>{site.root}/</code>
+						<span>Managed by</span>
+						<a href={`/sites/${encodeURIComponent(site.managedBy)}`}>{site.managedBy}</a>
 					</li>
-					{#if appOwnsRoot}
+					<li><span>Serve</span> <strong>reverse proxy</strong></li>
+				{:else}
+					<li><span>Home</span> <code>/srv/sites/{site.name}/</code></li>
+					{#if !site.isApp}
 						<li>
-							<span>Document root</span>
-							<span class="list"><code>public/</code> is not the live document root</span>
+							<span>Web root</span>
+							<code>{site.root}/</code>
 						</li>
+						{#if appOwnsRoot}
+							<li>
+								<span>Document root</span>
+								<span class="list"><code>public/</code> is not the live document root</span>
+							</li>
+						{/if}
 					{/if}
+					<li>
+						<span>Serving paths</span>
+						<span class="list facts-stack">
+							{#if !servingKnown}
+								Unknown
+							{:else if servingPaths.length === 0}
+								<a href={site.href('/api')}>None</a>
+							{:else}
+								{#each servingPaths as r (r.name)}
+									<a href={site.href('/api')}>
+										<code>{r.name}</code>
+										<code>{r.path || '/api'}</code>
+										{#if r.active}
+											<span class="wbr-badge ok">running</span>
+										{:else if r.active === false}
+											<span class="wbr-badge warn">stopped</span>
+										{/if}
+									</a>
+								{/each}
+							{/if}
+						</span>
+					</li>
+					<li>
+						<span>Environment</span>
+						<span class="list">
+							{#if envKeyNames == null}
+								Unknown
+							{:else if envKeyNames.length === 0}
+								<a href={envEditorHref}>None</a>
+							{:else}
+								<a href={envEditorHref}>{envKeyNames.join(', ')}</a>
+							{/if}
+						</span>
+					</li>
+					{#if resources?.unit}<li><span>Unit</span> <code>{resources.unit}</code></li>{/if}
+					{#if site.socketProxy}<li><span>Socket</span> <strong>proxyd (idle-stop)</strong></li>{/if}
+					{#if site.cron.length}<li><span>Cron</span> <span class="list">{site.cron.join(', ')}</span></li>{/if}
+					{#if site.jobs.length}<li><span>Jobs</span> <span class="list">{site.jobs.join(', ')}</span></li>{/if}
 				{/if}
-				<li>
-					<span>Serving paths</span>
-					<span class="list facts-stack">
-						{#if !servingKnown}
-							Unknown
-						{:else if servingPaths.length === 0}
-							<a href={site.href('/api')}>None</a>
-						{:else}
-							{#each servingPaths as r (r.name)}
-								<a href={site.href('/api')}>
-									<code>{r.name}</code>
-									<code>{r.path || '/api'}</code>
-									{#if r.active}
-										<span class="wbr-badge ok">running</span>
-									{:else if r.active === false}
-										<span class="wbr-badge warn">stopped</span>
-									{/if}
-								</a>
-							{/each}
-						{/if}
-					</span>
-				</li>
-				<li>
-					<span>Environment</span>
-					<span class="list">
-						{#if envKeyNames == null}
-							Unknown
-						{:else if envKeyNames.length === 0}
-							<a href={envEditorHref}>None</a>
-						{:else}
-							<a href={envEditorHref}>{envKeyNames.join(', ')}</a>
-						{/if}
-					</span>
-				</li>
-				{#if resources?.unit}<li><span>Unit</span> <code>{resources.unit}</code></li>{/if}
 				{#if site.isChild}
 					<li>
 						<span>Parent</span>
 						<a href={`/sites/${encodeURIComponent(site.parent)}`}>{site.parent}</a>
 					</li>
 				{/if}
-				{#if site.socketProxy}<li><span>Socket</span> <strong>proxyd (idle-stop)</strong></li>{/if}
-				{#if site.cron.length}<li><span>Cron</span> <span class="list">{site.cron.join(', ')}</span></li>{/if}
-				{#if site.jobs.length}<li><span>Jobs</span> <span class="list">{site.jobs.join(', ')}</span></li>{/if}
 			</ul>
 		</Card>
 	</aside>
@@ -433,6 +455,11 @@
 		display: grid;
 		gap: 1rem;
 		min-width: 0;
+	}
+
+	.managed-copy {
+		margin: 0;
+		color: var(--muted);
 	}
 
 	.gauges {

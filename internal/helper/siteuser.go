@@ -22,6 +22,25 @@ func SiteRoot(domain string) string {
 	return sites.Root(domain)
 }
 
+// EnsureProxyTenant prepares Caddy log dirs for a proxy-only hostname.
+// It does not create a Linux user or a public document root.
+func (o *Ops) EnsureProxyTenant(domain string) error {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if domain == "" {
+		return fmt.Errorf("domain is required")
+	}
+	if err := os.MkdirAll(sites.RootDir, 0o755); err != nil {
+		return fmt.Errorf("mkdir sites root: %w", err)
+	}
+	if err := os.MkdirAll(sites.Root(domain), 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", sites.Root(domain), err)
+	}
+	if err := logging.EnsureSiteLogsDir(domain); err != nil {
+		return fmt.Errorf("logs dir: %w", err)
+	}
+	return nil
+}
+
 // CreateSiteUser creates (or reconciles) the per-site Linux user and a public/
 // document root (Virtualmin-style). Users upload HTML into public/.
 func (o *Ops) CreateSiteUser(domain string) error {

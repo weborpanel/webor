@@ -70,6 +70,7 @@ func (s *Server) MountSites(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/system/log-files/{file}", s.handleReadHostLogFile)
 	mux.HandleFunc("GET /api/sites/{name}/resources", s.handleSiteResources)
 	mux.HandleFunc("PUT /api/sites/{name}/zone", s.handlePutSiteZone)
+	mux.HandleFunc("PUT /api/sites/{name}/site-manage", s.handlePutSiteManage)
 	mux.HandleFunc("POST /api/sites/{name}/deploy", s.handleDeployBinary)
 	mux.HandleFunc("POST /api/sites/{name}/deploy/git", s.handleDeployGit)
 	mux.HandleFunc("POST /api/sites/{name}/deploy-zip", s.handleDeployAppZip)
@@ -181,23 +182,25 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 		Command string `json:"command,omitempty"`
 	}
 	type siteView struct {
-		Name           string            `json:"name"`
-		Type           string            `json:"type"`
-		Root           string            `json:"root"`
-		Parent         string            `json:"parent,omitempty"`
-		Zone           bool              `json:"zone,omitempty"`
-		ManagedBy      string            `json:"managed_by,omitempty"`
-		Exec           string            `json:"exec,omitempty"`
-		Database       string            `json:"database,omitempty"` // legacy: first engine
-		Databases      []dbView          `json:"databases,omitempty"`
-		Cache          string            `json:"cache,omitempty"`
-		HTTPS          bool              `json:"https,omitempty"`
-		Routes         []backendViewJSON `json:"routes,omitempty"`
-		Runtime        *runtimeViewJSON  `json:"runtime,omitempty"`
-		SubdomainCount int               `json:"subdomain_count,omitempty"`
-		SocketProxy    bool              `json:"socket_proxy,omitempty"`
-		Cron           []string          `json:"cron,omitempty"`
-		Jobs           []string          `json:"jobs,omitempty"`
+		Name           string             `json:"name"`
+		Type           string             `json:"type"`
+		Root           string             `json:"root"`
+		Parent         string             `json:"parent,omitempty"`
+		Zone           bool               `json:"zone,omitempty"`
+		ManagedBy      string             `json:"managed_by,omitempty"`
+		ProxyOnly      bool               `json:"proxy_only,omitempty"`
+		SiteManage     *config.SiteManage `json:"site_manage,omitempty"`
+		Exec           string             `json:"exec,omitempty"`
+		Database       string             `json:"database,omitempty"` // legacy: first engine
+		Databases      []dbView           `json:"databases,omitempty"`
+		Cache          string             `json:"cache,omitempty"`
+		HTTPS          bool               `json:"https,omitempty"`
+		Routes         []backendViewJSON  `json:"routes,omitempty"`
+		Runtime        *runtimeViewJSON   `json:"runtime,omitempty"`
+		SubdomainCount int                `json:"subdomain_count,omitempty"`
+		SocketProxy    bool               `json:"socket_proxy,omitempty"`
+		Cron           []string           `json:"cron,omitempty"`
+		Jobs           []string           `json:"jobs,omitempty"`
 	}
 	out := make([]siteView, 0, len(cfg.Sites))
 	for _, site := range cfg.Sites {
@@ -212,6 +215,8 @@ func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 			Parent:      site.Parent,
 			Zone:        site.Zone,
 			ManagedBy:   site.ManagedBy,
+			ProxyOnly:   config.IsProxyOnly(site),
+			SiteManage:  site.SiteManage,
 			Exec:        site.Exec,
 			Cache:       site.Cache,
 			HTTPS:       site.HTTPS,
@@ -501,6 +506,48 @@ func (s *Server) handlePutSiteZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, 200, map[string]any{"ok": true, "zone": body.Zone})
+}
+
+func (s *Server) handlePutSiteManage(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
+	var body struct {
+		ProxyTargets   []string `json:"proxy_targets"`
+		ReservedLabels []string `json:"reserved_labels"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		s.writeErr(w, 400, "invalid json")
+		return
+	}
+	sitesMu.Lock()
+	defer sitesMu.Unlock()
+	cfg, err := s.loadOrEmptyConfig()
+	if err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	_, idx, ok := cfg.FindSite(name)
+	if !ok {
+		s.writeErr(w, 404, "site not found")
+		return
+	}
+	sm := &config.SiteManage{
+		ProxyTargets:   body.ProxyTargets,
+		ReservedLabels: body.ReservedLabels,
+	}
+	cfg.Sites[idx].SiteManage = sm
+	config.NormalizeSiteManage(&cfg.Sites[idx])
+	if err := cfg.Validate(); err != nil {
+		s.writeErr(w, 400, err.Error())
+		return
+	}
+	if err := config.Save(s.configPath(), cfg); err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"ok": true, "site_manage": cfg.Sites[idx].SiteManage})
 }
 
 func (s *Server) handleDeleteSite(w http.ResponseWriter, r *http.Request) {

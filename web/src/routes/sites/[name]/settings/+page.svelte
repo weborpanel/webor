@@ -163,7 +163,10 @@
 		const children = site.isChild ? [] : overview.sites.filter((s) => s.parent === site.name).map((s) => s.name);
 		const dbs = summary?.database_count ?? 0;
 		const details = [
-			`All files under /srv/sites/${site.name}/ and the site user`,
+			site.managedProxy
+				? `${site.managedBy} may recreate this hostname if it still exists in that app`
+				: `All files under /srv/sites/${site.name}/ and the site user`,
+			site.managedProxy ? 'Its reverse-proxy routes and panel record' : '',
 			!site.isChild && dbs ? `${dbs} database${dbs === 1 ? '' : 's'} (dropped)` : '',
 			!site.isChild && summary?.cache ? 'The Valkey cache user and its keys' : '',
 			children.length ? `Subdomains: ${children.join(', ')}` : ''
@@ -184,7 +187,7 @@
 
 	onMount(() => {
 		void overview.ensure(30_000);
-		void loadLimits();
+		if (!site.managedProxy) void loadLimits();
 	});
 </script>
 
@@ -193,6 +196,7 @@
 {/if}
 
 <div class="grid">
+	{#if !site.managedProxy}
 	<Card title="Resource limits" description="Presets capped by this host. Memory and CPU apply to app units and builds.">
 		{#if loadingLimits}
 			<p class="wbr-muted small">Loading presets…</p>
@@ -275,35 +279,46 @@
 			</form>
 		{/if}
 	</Card>
+	{/if}
 
 	<Card title="Runtime">
 		<ul class="wbr-facts">
-			<li><span>Type</span> <strong>{site.type}</strong></li>
-			<li><span>Home</span> <code>/srv/sites/{site.name}/</code></li>
-			{#if !site.isApp}<li><span>Web root</span> <code>{site.root}/</code></li>{/if}
-			{#if site.isApp}
-				<li><span>Activation</span> <strong>{site.socketProxy ? 'Socket (idle-stop)' : 'Always on'}</strong></li>
+			<li><span>Type</span> <strong>{site.managedProxy ? 'managed proxy' : site.type}</strong></li>
+			{#if site.managedProxy}
+				<li>
+					<span>Managed by</span>
+					<a href={`/sites/${encodeURIComponent(site.managedBy)}`}>{site.managedBy}</a>
+				</li>
+				<li><span>Serve</span> <strong>reverse proxy</strong></li>
+			{:else}
+				<li><span>Home</span> <code>/srv/sites/{site.name}/</code></li>
+				{#if !site.isApp}<li><span>Web root</span> <code>{site.root}/</code></li>{/if}
+				{#if site.isApp}
+					<li><span>Activation</span> <strong>{site.socketProxy ? 'Socket (idle-stop)' : 'Always on'}</strong></li>
+				{/if}
 			{/if}
 			<li><span>HTTPS</span> <strong>{site.https ? 'On' : 'Off'}</strong></li>
 			{#if site.isChild}
 				<li><span>Parent</span> <a href={`/sites/${encodeURIComponent(site.parent)}`}>{site.parent}</a></li>
 			{/if}
-			<li>
-				<span>Cron</span>
-				<span
-					>{#if site.cron.length}<a href={site.href('/cron')}>{site.cron.join(', ')}</a>{:else}<a
-							href={site.href('/cron')}>Manage</a
-						>{/if}</span
-				>
-			</li>
-			<li>
-				<span>Processes</span>
-				<span
-					>{#if site.jobs.length}<a href={site.href('/processes')}>{site.jobs.join(', ')}</a>{:else}<a
-							href={site.href('/processes')}>Manage</a
-						>{/if}</span
-				>
-			</li>
+			{#if !site.managedProxy}
+				<li>
+					<span>Cron</span>
+					<span
+						>{#if site.cron.length}<a href={site.href('/cron')}>{site.cron.join(', ')}</a>{:else}<a
+								href={site.href('/cron')}>Manage</a
+							>{/if}</span
+					>
+				</li>
+				<li>
+					<span>Processes</span>
+					<span
+						>{#if site.jobs.length}<a href={site.href('/processes')}>{site.jobs.join(', ')}</a>{:else}<a
+								href={site.href('/processes')}>Manage</a
+							>{/if}</span
+					>
+				</li>
+			{/if}
 		</ul>
 	</Card>
 
@@ -316,8 +331,13 @@
 		<div>
 			<h2 id="danger-title"><Icon name="alert" size={16} /> Delete this site</h2>
 			<p>
-				Removes files, the site user, {site.isChild ? 'and routes' : 'databases, cache and subdomains'}. Needs root
-				approval on production servers. This cannot be undone.
+				{#if site.managedProxy}
+					Removes this hostname and its routes. {site.managedBy} may recreate it. Needs root approval on
+					production servers.
+				{:else}
+					Removes files, the site user, {site.isChild ? 'and routes' : 'databases, cache and subdomains'}. Needs
+					root approval on production servers. This cannot be undone.
+				{/if}
 			</p>
 		</div>
 		<button type="button" class="wbr-btn-danger solid" disabled={deleting || flow.autoBusy} onclick={startDelete}>

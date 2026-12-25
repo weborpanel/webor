@@ -59,6 +59,9 @@ type Server struct {
 
 	dbAdminerOnce sync.Once
 	globalDBA     *globalDBAdminer
+
+	smAddMu   sync.Mutex
+	smAddHits map[string][]time.Time
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {

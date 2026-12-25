@@ -20,6 +20,7 @@
 	import { request } from '#lib/api.ts';
 	import { formatBytes, formatDuration, formatPct, formatRate, pctOf } from '#lib/format.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
+	import { isManagedProxy } from '#lib/siteNav.ts';
 	import type { AuditEvent, OverviewSite } from '#lib/types.ts';
 
 	const host = new MetricsQuery('/api/metrics/host', '1h');
@@ -453,6 +454,9 @@
 								<div class="tags">
 									<span class="wbr-badge neutral">{s.type}</span>
 									{#if s.https}<span class="wbr-badge ok"><Icon name="lock" size={11} /> HTTPS</span>{/if}
+									{#if isManagedProxy(s)}
+										<span class="wbr-badge info" title={`Managed by ${s.managed_by}`}>managed</span>
+									{/if}
 								</div>
 							</td>
 							<td><StatusPill tone={st.tone} label={st.label} /></td>

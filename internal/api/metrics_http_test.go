@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -134,5 +135,124 @@ func TestMetricsEndpoints(t *testing.T) {
 	rec = do("GET", "/api/audit?limit=10", "", true)
 	if rec.Code != 200 || !bytes.Contains(rec.Body.Bytes(), []byte(`"operation":"AddSite"`)) {
 		t.Fatalf("audit: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestManagedProxyOverviewFields(t *testing.T) {
+	dir := t.TempDir()
+	db, err := config.OpenDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	acct := &auth.Account{DB: db}
+	tok, _, err := acct.EnsureSetupToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acct.CompleteSetup(tok, "admin@example.com", "correct-horse"); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := acct.CreateSession("127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(dir, "config.yaml")
+	raw := []byte(`version: 1
+panel:
+  domain: panel.example.com
+  port: 8787
+sites:
+  - name: guest.example.com
+    type: static
+    root: public
+    routes:
+      - name: web
+        path: /
+        handler: app
+        exec: build/index.js
+        port: 20011
+  - name: hotel.example.com
+    parent: guest.example.com
+    type: static
+    root: public
+    managed_by: guest.example.com
+    routes:
+      - name: proxy
+        path: /
+        handler: app
+        exec: upstream
+        port: 20011
+  - name: app.example.com
+    type: static
+    root: public
+`)
+	if err := os.WriteFile(cfgPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &api.Server{Account: acct, ConfigPath: cfgPath}
+	mux := http.NewServeMux()
+	srv.MountSites(mux)
+	srv.MountMetrics(mux)
+
+	do := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: sess})
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	type siteFields struct {
+		Name      string `json:"name"`
+		ManagedBy string `json:"managed_by"`
+		ProxyOnly bool   `json:"proxy_only"`
+	}
+
+	rec := do("/api/overview")
+	if rec.Code != 200 {
+		t.Fatalf("overview: %d %s", rec.Code, rec.Body.String())
+	}
+	var ov struct {
+		Sites []siteFields `json:"sites"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]siteFields{}
+	for _, s := range ov.Sites {
+		got[s.Name] = s
+	}
+	if hotel := got["hotel.example.com"]; hotel.ManagedBy != "guest.example.com" || !hotel.ProxyOnly {
+		t.Fatalf("overview hotel: %+v body %s", hotel, rec.Body.String())
+	}
+	if app := got["app.example.com"]; app.ManagedBy != "" || app.ProxyOnly {
+		t.Fatalf("overview panel site leaked managed fields: %+v", app)
+	}
+	if guest := got["guest.example.com"]; guest.ProxyOnly {
+		t.Fatalf("overview guest marked proxy-only: %+v", guest)
+	}
+
+	rec = do("/api/sites")
+	if rec.Code != 200 {
+		t.Fatalf("sites: %d %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Sites []siteFields `json:"sites"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	got = map[string]siteFields{}
+	for _, s := range list.Sites {
+		got[s.Name] = s
+	}
+	if hotel := got["hotel.example.com"]; hotel.ManagedBy != "guest.example.com" || !hotel.ProxyOnly {
+		t.Fatalf("sites hotel: %+v body %s", hotel, rec.Body.String())
+	}
+	if app := got["app.example.com"]; app.ManagedBy != "" || app.ProxyOnly {
+		t.Fatalf("sites panel site leaked managed fields: %+v", app)
 	}
 }

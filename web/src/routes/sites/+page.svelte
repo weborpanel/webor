@@ -13,6 +13,7 @@
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { formatBytes, formatPct } from '#lib/format.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
+	import { isManagedProxy } from '#lib/siteNav.ts';
 	import type { OverviewSite } from '#lib/types.ts';
 
 	type SortKey = 'name' | 'cpu' | 'mem' | 'disk';
@@ -182,6 +183,11 @@
 										<span class="wbr-badge neutral" title={`Subdomain of ${s.parent}`}>sub of {s.parent}</span>
 									{:else if (s.subdomain_count ?? 0) > 0}
 										<span class="wbr-badge neutral">{s.subdomain_count} sub</span>
+									{/if}
+									{#if isManagedProxy(s)}
+										<span class="wbr-badge info" title={`Managed by ${s.managed_by}`}>
+											managed by {s.managed_by}
+										</span>
 									{/if}
 									{#if s.database_count}<span class="wbr-badge neutral"><Icon name="database" size={11} /> {s.database_count}</span>{/if}
 									{#if s.cache}<span class="wbr-badge neutral"><Icon name="zap" size={11} /> cache</span>{/if}

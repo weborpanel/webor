@@ -30,6 +30,8 @@ export type OverviewSite = {
 	name: string;
 	type: string;
 	parent?: string;
+	managed_by?: string;
+	proxy_only?: boolean;
 	https: boolean;
 	socket_proxy?: boolean;
 	database_count: number;
@@ -69,6 +71,8 @@ export type SiteConfig = {
 	parent?: string;
 	zone?: boolean;
 	managed_by?: string;
+	proxy_only?: boolean;
+	site_manage?: { proxy_targets?: string[]; reserved_labels?: string[] };
 	cache?: string;
 	databases?: { id?: string; engine?: string }[];
 	subdomain_count?: number;

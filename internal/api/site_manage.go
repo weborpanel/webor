@@ -55,6 +55,8 @@ func (s *Server) handleSiteManage(domain, username string, req sitemanage.Reques
 		resp = s.smSetEnabled(domain, username, req.Args)
 	case sitemanage.OpAddSubdomain:
 		resp = s.smAddSubdomain(domain, username, req.Args)
+	case sitemanage.OpRemoveSubdomain:
+		resp = s.smRemoveSubdomain(domain, username, req.Args)
 	case sitemanage.OpListSubdomains:
 		resp = s.smListSubdomains(domain)
 	case sitemanage.OpDNSCheck:
@@ -125,6 +127,13 @@ func (s *Server) smStatus(caller string, raw json.RawMessage) sitemanage.Respons
 		"zone":                site.Zone,
 		"managed_by":          site.ManagedBy,
 		"routes":              routes,
+	}
+	if config.IsProxyOnly(site) {
+		out["serve"] = "proxy"
+		apps := site.AppRoutes()
+		if len(apps) > 0 {
+			out["upstream_port"] = apps[0].Port
+		}
 	}
 	res, err := s.ops().SiteResources(target, &site)
 	if err == nil && res != nil {
@@ -229,13 +238,45 @@ func (s *Server) smSetEnabled(caller, username string, raw json.RawMessage) site
 	return sitemanage.Response{OK: true, Result: out}
 }
 
+const (
+	smAddLimitWindow = time.Minute
+	smAddLimitMax    = 30
+)
+
+func (s *Server) allowAddSubdomain(caller string) error {
+	s.smAddMu.Lock()
+	defer s.smAddMu.Unlock()
+	if s.smAddHits == nil {
+		s.smAddHits = map[string][]time.Time{}
+	}
+	now := time.Now()
+	cut := now.Add(-smAddLimitWindow)
+	prev := s.smAddHits[caller]
+	kept := prev[:0]
+	for _, t := range prev {
+		if t.After(cut) {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= smAddLimitMax {
+		s.smAddHits[caller] = kept
+		return fmt.Errorf("AddSubdomain rate limit exceeded; try again shortly")
+	}
+	s.smAddHits[caller] = append(kept, now)
+	return nil
+}
+
 func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) sitemanage.Response {
 	var args struct {
-		Name  string `json:"name"`
-		Serve string `json:"serve"` // static (default) | proxy
+		Name         string `json:"name"`
+		Serve        string `json:"serve"` // static (default) | proxy
+		UpstreamSite string `json:"upstream_site"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return sitemanage.Response{OK: false, Error: "invalid args"}
+	}
+	if err := s.allowAddSubdomain(caller); err != nil {
+		return sitemanage.Response{OK: false, Error: err.Error()}
 	}
 	labelOrHost := strings.ToLower(strings.TrimSpace(args.Name))
 	if labelOrHost == "" {
@@ -248,6 +289,10 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 	if serve != "static" && serve != "proxy" {
 		return sitemanage.Response{OK: false, Error: `serve must be "static" or "proxy"`}
 	}
+	upstreamSite := strings.ToLower(strings.TrimSpace(args.UpstreamSite))
+	if upstreamSite != "" && serve != "proxy" {
+		return sitemanage.Response{OK: false, Error: "upstream_site requires serve=proxy"}
+	}
 
 	sitesMu.Lock()
 	defer sitesMu.Unlock()
@@ -255,8 +300,7 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 	if err != nil {
 		return sitemanage.Response{OK: false, Error: err.Error()}
 	}
-	callerSite, _, ok := cfg.FindSite(caller)
-	if !ok {
+	if _, _, ok := cfg.FindSite(caller); !ok {
 		return sitemanage.Response{OK: false, Error: "site not found"}
 	}
 	zoneRoot, err := sitemanage.ZoneRootOf(cfg, caller)
@@ -272,8 +316,11 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 		return sitemanage.Response{OK: false, Error: "hostname must be a subdomain of " + zoneRoot}
 	}
 	label := strings.TrimSuffix(childName, "."+zoneRoot)
-	if label == "" || strings.Contains(label, ".") {
+	if err := config.ValidateDomainLabel(label); err != nil {
 		return sitemanage.Response{OK: false, Error: "use a single DNS label under " + zoneRoot}
+	}
+	if cfg.ReservedLabel(zoneRoot, caller, label) {
+		return sitemanage.Response{OK: false, Error: "hostname label is reserved"}
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.Panel.Domain), childName) {
 		return sitemanage.Response{OK: false, Error: "hostname is reserved for the panel"}
@@ -287,14 +334,36 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 		Parent:    zoneRoot,
 		ManagedBy: caller,
 		Type:      config.SiteTypeStatic,
-		HTTPS:     !s.DisableHTTPS,
-		Limits:    config.Limits{DiskQuota: config.DefaultDiskQuota},
+		HTTPS:     false,
 	}
+	targetName := caller
 	switch serve {
 	case "static":
 		child.Root = "public"
+		child.Limits = config.Limits{DiskQuota: config.DefaultDiskQuota}
 	case "proxy":
-		port, ws, err := managerUpstream(callerSite)
+		if upstreamSite != "" {
+			targetName = upstreamSite
+		}
+		if !cfg.AllowsProxyTarget(caller, targetName) {
+			return sitemanage.Response{OK: false, Error: "upstream_site is not allowed"}
+		}
+		target, _, ok := cfg.FindSite(targetName)
+		if !ok {
+			return sitemanage.Response{OK: false, Error: "upstream_site not found"}
+		}
+		callerZR, err := sitemanage.ZoneRootOf(cfg, caller)
+		if err != nil {
+			return sitemanage.Response{OK: false, Error: err.Error()}
+		}
+		targetZR, err := sitemanage.ZoneRootOf(cfg, targetName)
+		if err != nil {
+			return sitemanage.Response{OK: false, Error: err.Error()}
+		}
+		if !strings.EqualFold(callerZR, targetZR) {
+			return sitemanage.Response{OK: false, Error: "upstream_site must be in the same zone"}
+		}
+		port, ws, err := managerUpstream(target)
 		if err != nil {
 			return sitemanage.Response{OK: false, Error: err.Error()}
 		}
@@ -316,9 +385,14 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 		return sitemanage.Response{OK: false, Error: err.Error()}
 	}
 	warnings := []string{}
-	if err := s.siteFS().CreateSiteUser(child.Name); err != nil {
+	if serve == "proxy" {
+		if err := s.siteFS().EnsureProxyTenant(child.Name); err != nil {
+			warnings = append(warnings, "EnsureProxyTenant: "+err.Error())
+		}
+	} else if err := s.siteFS().CreateSiteUser(child.Name); err != nil {
 		warnings = append(warnings, "CreateSiteUser: "+err.Error())
-	} else if err := s.applyCaddy(cfg); err != nil {
+	}
+	if err := s.applyCaddy(cfg); err != nil {
 		warnings = append(warnings, "caddy reload: "+err.Error())
 	}
 	out := map[string]any{
@@ -333,15 +407,80 @@ func (s *Server) smAddSubdomain(caller, username string, raw json.RawMessage) si
 	}
 	if serve == "proxy" && len(child.Routes) > 0 {
 		out["upstream_port"] = child.Routes[0].Port
+		out["upstream_site"] = targetName
 	}
 	if len(warnings) > 0 {
 		out["warning"] = strings.Join(warnings, "; ")
 	}
-	s.smAudit(username, sitemanage.OpAddSubdomain, map[string]any{"name": child.Name, "serve": serve}, "ok")
+	s.smAudit(username, sitemanage.OpAddSubdomain, map[string]any{"name": child.Name, "serve": serve, "upstream_site": targetName}, "ok")
 	return sitemanage.Response{OK: true, Result: out}
 }
 
-// managerUpstream picks the caller's first app route with a bound port (prefer /api).
+func (s *Server) smRemoveSubdomain(caller, username string, raw json.RawMessage) sitemanage.Response {
+	var args struct {
+		Name string `json:"name"`
+		Site string `json:"site"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil && len(raw) > 0 {
+		return sitemanage.Response{OK: false, Error: "invalid args"}
+	}
+	target := strings.ToLower(strings.TrimSpace(args.Site))
+	if target == "" {
+		target = strings.ToLower(strings.TrimSpace(args.Name))
+	}
+	if target == "" {
+		return sitemanage.Response{OK: false, Error: "name is required"}
+	}
+
+	sitesMu.Lock()
+	defer sitesMu.Unlock()
+	cfg, err := s.loadOrEmptyConfig()
+	if err != nil {
+		return sitemanage.Response{OK: false, Error: err.Error()}
+	}
+	zoneRoot, err := sitemanage.ZoneRootOf(cfg, caller)
+	if err != nil {
+		return sitemanage.Response{OK: false, Error: err.Error()}
+	}
+	if !strings.Contains(target, ".") {
+		target = target + "." + zoneRoot
+	}
+	if strings.EqualFold(target, caller) {
+		return sitemanage.Response{OK: false, Error: "cannot remove the calling site"}
+	}
+	if err := sitemanage.CanManage(cfg, caller, target); err != nil {
+		return sitemanage.Response{OK: false, Error: err.Error()}
+	}
+	site, idx, ok := cfg.FindSite(target)
+	if !ok {
+		return sitemanage.Response{OK: false, Error: "site not found"}
+	}
+	if strings.TrimSpace(site.ManagedBy) == "" {
+		return sitemanage.Response{OK: false, Error: "not allowed to manage this site"}
+	}
+	proxyOnly := config.IsProxyOnly(site)
+	cfg.Sites = append(cfg.Sites[:idx], cfg.Sites[idx+1:]...)
+	if err := config.Save(s.configPath(), cfg); err != nil {
+		return sitemanage.Response{OK: false, Error: err.Error()}
+	}
+	warnings := []string{}
+	if !proxyOnly {
+		if err := s.deleteSiteUser(target, false, ""); err != nil {
+			warnings = append(warnings, err.Error())
+		}
+	}
+	if err := s.applyCaddy(cfg); err != nil {
+		warnings = append(warnings, "caddy reload: "+err.Error())
+	}
+	out := map[string]any{"name": target, "removed": true}
+	if len(warnings) > 0 {
+		out["warning"] = strings.Join(warnings, "; ")
+	}
+	s.smAudit(username, sitemanage.OpRemoveSubdomain, map[string]any{"name": target}, "ok")
+	return sitemanage.Response{OK: true, Result: out}
+}
+
+// managerUpstream picks the site's first app route with a bound port (prefer /api).
 func managerUpstream(caller config.Site) (port int, websocket bool, err error) {
 	config.NormalizeSiteRoutes(&caller)
 	var fallback *config.SiteRoute

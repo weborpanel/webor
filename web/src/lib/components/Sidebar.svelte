@@ -4,7 +4,7 @@
 	import Logo from './Logo.svelte';
 	import type { IconName } from '#lib/icons/paths.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
-	import { siteFromPath, siteSections } from '#lib/siteNav.ts';
+	import { isManagedProxy, siteFromPath, siteNavHint, siteSections } from '#lib/siteNav.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
 	import type { OverviewSite } from '#lib/types.ts';
 
@@ -78,11 +78,15 @@
 	>
 		<span class={['dot', st.tone]} aria-hidden="true"></span>
 		<span class="site-name">{site.name}</span>
-		{#if site.type === 'app'}<span class="tag">app</span>{/if}
+		{#if isManagedProxy(site)}
+			<span class="tag">managed</span>
+		{:else if site.type === 'app'}
+			<span class="tag">app</span>
+		{/if}
 	</a>
 	{#if isCurrent}
 		<ul class="sections">
-			{#each siteSections(site.name, site.type) as sec (sec.key)}
+			{#each siteSections(site.name, siteNavHint(site)) as sec (sec.key)}
 				{@const active = sectionActive(sec.href, sec.exact)}
 				<li>
 					<a href={sec.href} class={['section-link', active && 'active']} aria-current={active ? 'page' : undefined}>

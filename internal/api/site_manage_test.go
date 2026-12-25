@@ -119,14 +119,14 @@ sites:
 		t.Fatal("lab mode must not mark a new subdomain https")
 	}
 
-	// Production panel: new subdomains are HTTPS and the SDK cannot turn it off or read logs.
+	// Production panel: new subdomains start with HTTPS off so DNS can catch up.
 	srv.DisableHTTPS = false
 	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
 		V:    1,
 		Op:   sitemanage.OpAddSubdomain,
 		Args: json.RawMessage(`{"name":"cakes"}`),
 	})
-	if !resp.OK || resp.Result["https"] != true {
+	if !resp.OK || resp.Result["https"] != false {
 		t.Fatalf("https default: %+v", resp)
 	}
 	cfg, err = config.Load(cfgPath)
@@ -134,7 +134,7 @@ sites:
 		t.Fatal(err)
 	}
 	cakes, _, ok := cfg.FindSite("cakes.example.com")
-	if !ok || !cakes.HTTPS {
+	if !ok || cakes.HTTPS {
 		t.Fatalf("cakes https: %+v", cakes)
 	}
 	resp = srv.handleSiteManage("api.example.com", "wbr_api_example_com", sitemanage.Request{
@@ -287,6 +287,163 @@ sites:
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("socket not accepting")
+}
+
+func TestSiteManageProxyTargetsAndLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	stateDir := filepath.Join(dir, "state")
+	caddyPath := filepath.Join(dir, "caddy.json")
+
+	raw := []byte(`
+version: 1
+panel:
+  port: 0
+sites:
+  - name: staydino.com
+    type: static
+    root: public
+  - name: newdev.staydino.com
+    parent: staydino.com
+    zone: true
+    type: static
+    root: public
+  - name: api.newdev.staydino.com
+    parent: newdev.staydino.com
+    type: static
+    root: public
+    routes:
+      - name: web
+        path: /
+        handler: app
+        exec: ./api
+        port: 20010
+    site_manage:
+      proxy_targets:
+        - guest.newdev.staydino.com
+  - name: guest.newdev.staydino.com
+    parent: newdev.staydino.com
+    type: static
+    root: public
+    routes:
+      - name: web
+        path: /
+        handler: app
+        exec: build/index.js
+        port: 20011
+  - name: app.newdev.staydino.com
+    parent: newdev.staydino.com
+    type: static
+    root: public
+    routes:
+      - name: web
+        path: /
+        handler: app
+        exec: build/index.js
+        port: 20012
+`)
+	if err := os.WriteFile(cfgPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := config.OpenDB(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	srv := &Server{
+		Account:         &auth.Account{DB: db},
+		ConfigPath:      cfgPath,
+		CaddyConfigPath: caddyPath,
+		HTTPListen:      ":8080",
+		DisableHTTPS:    true,
+		StateDir:        stateDir,
+	}
+
+	resp := srv.handleSiteManage("api.newdev.staydino.com", "wbr_api", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpAddSubdomain,
+		Args: json.RawMessage(`{"name":"fern-valley","serve":"proxy","upstream_site":"guest.newdev.staydino.com"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("granted guest target: %+v", resp)
+	}
+	if resp.Result["upstream_port"] != float64(20011) && resp.Result["upstream_port"] != 20011 {
+		t.Fatalf("upstream port: %+v", resp.Result)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hotel, _, ok := cfg.FindSite("fern-valley.newdev.staydino.com")
+	if !ok || hotel.ManagedBy != "api.newdev.staydino.com" || !config.IsProxyOnly(hotel) {
+		t.Fatalf("hotel tenant: %+v", hotel)
+	}
+	apps := hotel.AppRoutes()
+	if len(apps) != 1 || apps[0].Port != 20011 {
+		t.Fatalf("guest port: %+v", apps)
+	}
+
+	resp = srv.handleSiteManage("api.newdev.staydino.com", "wbr_api", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpAddSubdomain,
+		Args: json.RawMessage(`{"name":"other-hotel","serve":"proxy","upstream_site":"app.newdev.staydino.com"}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "not allowed") {
+		t.Fatalf("unlisted dashboard target: %+v", resp)
+	}
+
+	resp = srv.handleSiteManage("api.newdev.staydino.com", "wbr_api", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpAddSubdomain,
+		Args: json.RawMessage(`{"name":"admin"}`),
+	})
+	if resp.OK || !strings.Contains(resp.Error, "reserved") {
+		t.Fatalf("reserved admin: %+v", resp)
+	}
+
+	longA := "abcdefghijklmnopqrstuvwxyz1"
+	longB := "abcdefghijklmnopqrstuvwxyz2"
+	for _, name := range []string{longA, longB} {
+		resp = srv.handleSiteManage("api.newdev.staydino.com", "wbr_api", sitemanage.Request{
+			V:    1,
+			Op:   sitemanage.OpAddSubdomain,
+			Args: json.RawMessage(`{"name":"` + name + `","serve":"proxy","upstream_site":"guest.newdev.staydino.com"}`),
+		})
+		if !resp.OK {
+			t.Fatalf("long slug %s: %+v", name, resp)
+		}
+	}
+	cfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := cfg.FindSite(longA + ".newdev.staydino.com"); !ok {
+		t.Fatal("missing long slug A")
+	}
+	if _, _, ok := cfg.FindSite(longB + ".newdev.staydino.com"); !ok {
+		t.Fatal("missing long slug B")
+	}
+
+	resp = srv.handleSiteManage("api.newdev.staydino.com", "wbr_api", sitemanage.Request{
+		V:    1,
+		Op:   sitemanage.OpRemoveSubdomain,
+		Args: json.RawMessage(`{"name":"fern-valley"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("RemoveSubdomain: %+v", resp)
+	}
+	cfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := cfg.FindSite("fern-valley.newdev.staydino.com"); ok {
+		t.Fatal("removed host still in config")
+	}
+
+	rawJSON, err := os.ReadFile(caddyPath)
+	if err == nil && strings.Contains(string(rawJSON), "fern-valley.newdev.staydino.com") {
+		t.Fatal("caddy still matches removed host")
+	}
 }
 
 func TestPutSiteZone(t *testing.T) {

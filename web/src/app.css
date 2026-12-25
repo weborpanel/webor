@@ -398,6 +398,11 @@ pre code {
 	color: var(--ok);
 }
 
+.wbr-badge.info {
+	background: var(--info-soft);
+	color: var(--info);
+}
+
 .wbr-badge.warn {
 	background: var(--warn-soft);
 	color: var(--warn);

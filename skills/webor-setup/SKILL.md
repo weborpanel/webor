@@ -60,8 +60,9 @@ Do not write one manifest site per customer. A site process on the VPS can open 
 - Node: `@weborpanel/sdk`. Method reference: https://webor.dev/docs/sdk/node/
 - Go: `github.com/weborpanel/webor-go`. Method reference: https://webor.dev/docs/sdk/go/
 - `addSubdomain(name, "proxy")` sends that whole hostname to this app. The app reads `Host` (Caddy also sets `X-Forwarded-Host`).
+- `upstream_site` on `serve: "proxy"` sends the hostname to another app only when the dashboard listed that site in `site_manage.proxy_targets`.
 - `addSubdomain(name)` or `serve: "static"` serves Caddy files from that hostname's `public/`.
-- New hostnames are created with HTTPS on. The SDK cannot turn HTTPS off.
+- New hostnames are created with HTTPS off. Call DNSCheck then SetHTTPS after DNS is green. The SDK cannot turn HTTPS off.
 - Maintenance and disable are different. Maintenance returns 503 with `maintenance_message` and leaves processes running. Disable returns a different 503 ("Site disabled") and stops the site's jobs.
 - The app may change only itself and hostnames it created (`managed_by`). It cannot create zones.
 

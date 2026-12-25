@@ -54,6 +54,12 @@ func ApplyStaticSites(ctx context.Context, cfg *config.Config, ops helper.SiteFS
 		if site.Type != config.SiteTypeStatic {
 			continue
 		}
+		if config.IsProxyOnly(site) {
+			if err := ops.EnsureProxyTenant(site.Name); err != nil {
+				return fmt.Errorf("site %s: %w", site.Name, err)
+			}
+			continue
+		}
 		if err := ops.CreateSiteUser(site.Name); err != nil {
 			return fmt.Errorf("site %s: %w", site.Name, err)
 		}

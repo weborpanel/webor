@@ -39,6 +39,11 @@ func (c *SiteClient) CreateSiteUser(domain string) error {
 	return c.call(OpCreateSiteUser, CreateSiteUserArgs{Domain: domain})
 }
 
+// EnsureProxyTenant creates Caddy log dirs for a proxy-only hostname (no Linux user).
+func (c *SiteClient) EnsureProxyTenant(domain string) error {
+	return c.call(OpEnsureProxyTenant, CreateSiteUserArgs{Domain: domain})
+}
+
 // WritePublicFile writes under public/ via the helper.
 // Content is base64-encoded so binary uploads (zips, images) survive JSON IPC.
 func (c *SiteClient) WritePublicFile(domain, relPath string, data []byte) error {

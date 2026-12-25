@@ -4,7 +4,7 @@
 	import Icon from './Icon.svelte';
 	import type { IconName } from '#lib/icons/paths.ts';
 	import { overview, recentSites } from '#lib/stores/overview.svelte.ts';
-	import { siteFromPath, siteSections } from '#lib/siteNav.ts';
+	import { isManagedProxy, siteFromPath, siteNavHint, siteSections } from '#lib/siteNav.ts';
 	import { theme } from '#lib/stores/theme.svelte.ts';
 
 	type Props = {
@@ -65,7 +65,7 @@
 			out.push({
 				id: `site:${s.name}`,
 				label: s.name,
-				hint: s.type,
+				hint: isManagedProxy(s) ? `managed by ${s.managed_by}` : s.type,
 				group: 'Sites',
 				icon: 'globe',
 				run: nav(`/sites/${encodeURIComponent(s.name)}`)
@@ -76,7 +76,7 @@
 			? sites.filter((s) => q.includes(s.name.toLowerCase()) || s.name.toLowerCase().startsWith(q.split(' ')[0]))
 			: sites.filter((s) => s.name.toLowerCase() === current);
 		for (const s of sectionSites.slice(0, 3)) {
-			for (const sec of siteSections(s.name, s.type).slice(1)) {
+			for (const sec of siteSections(s.name, siteNavHint(s)).slice(1)) {
 				out.push({
 					id: `sec:${s.name}:${sec.key}`,
 					label: `${s.name} › ${sec.label}`,

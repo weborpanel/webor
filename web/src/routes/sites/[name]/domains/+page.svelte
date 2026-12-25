@@ -11,6 +11,7 @@
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 	import { confirmDialog } from '#lib/stores/confirm.svelte.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
+	import { isManagedProxy } from '#lib/siteNav.ts';
 
 	const site = getSite();
 
@@ -36,6 +37,9 @@
 	let subBusy = $state(false);
 	let subRemoving = $state('');
 	let zoneBusy = $state(false);
+	let proxyTargets = $state('');
+	let reservedLabels = $state('');
+	let siteManageBusy = $state(false);
 
 	type PanelInfo = {
 		domain?: string;
@@ -360,6 +364,37 @@
 		}
 	}
 
+	function splitList(raw: string): string[] {
+		return raw
+			.split(/[\s,]+/)
+			.map((s) => s.trim().toLowerCase())
+			.filter(Boolean);
+	}
+
+	async function saveSiteManage(e: SubmitEvent) {
+		e.preventDefault();
+		siteManageBusy = true;
+		try {
+			const r = await request(site.path('/site-manage'), {
+				method: 'PUT',
+				json: {
+					proxy_targets: splitList(proxyTargets),
+					reserved_labels: splitList(reservedLabels)
+				}
+			});
+			if (!r.ok) {
+				toasts.error(r.data.error || 'Could not save site-manage settings');
+				return;
+			}
+			toasts.success('Site-manage settings saved');
+			await site.load();
+		} catch (err) {
+			toasts.error(errorMessage(err));
+		} finally {
+			siteManageBusy = false;
+		}
+	}
+
 	async function setZone(on: boolean) {
 		zoneBusy = true;
 		try {
@@ -378,11 +413,22 @@
 		}
 	}
 
+	function childSite(name: string) {
+		return overview.sites.find((s) => s.name.toLowerCase() === name.toLowerCase());
+	}
+
 	async function removeSubdomain(sub: string) {
+		const child = childSite(sub);
+		const managed = isManagedProxy(child);
 		const ok = await confirmDialog({
 			title: `Delete ${sub}?`,
 			message: 'This permanently removes:',
-			details: ['Its site user', `Files under /srv/sites/${sub}/`, 'Its routes'],
+			details: managed
+				? [
+						'Its reverse-proxy routes and panel record',
+						`${child?.managed_by || 'The creating app'} may recreate this hostname`
+					]
+				: ['Its site user', `Files under /srv/sites/${sub}/`, 'Its routes'],
 			confirmLabel: 'Delete subdomain',
 			danger: true,
 			typeToConfirm: sub
@@ -408,6 +454,9 @@
 	onMount(() => {
 		void loadSubdomains();
 		void loadPanel();
+		void overview.ensure(30_000);
+		proxyTargets = (site.site?.site_manage?.proxy_targets || []).join(', ');
+		reservedLabels = (site.site?.site_manage?.reserved_labels || []).join(', ');
 	});
 </script>
 
@@ -526,23 +575,32 @@
 	<div class="col">
 		{#if site.isChild && !site.zone}
 			<Card title="Subdomain">
-				<p class="wbr-muted">
-					This site is a subdomain of
-					<a href={`/sites/${encodeURIComponent(site.parent)}/domains`}>{site.parent}</a>. Manage subdomains on
-					the parent — or enable <strong>Zone</strong> below to host tenants under this hostname (e.g.
-					<code>app.{site.name}</code>).
-				</p>
-				<div class="zone-row">
-					<label class="zone-toggle">
-						<input
-							type="checkbox"
-							checked={false}
-							disabled={zoneBusy}
-							onchange={(e) => setZone((e.currentTarget as HTMLInputElement).checked)}
-						/>
-						<span>Zone — allow subdomains under this site</span>
-					</label>
-				</div>
+				{#if site.managedProxy}
+					<p class="wbr-muted">
+						This hostname is a subdomain of
+						<a href={`/sites/${encodeURIComponent(site.parent)}/domains`}>{site.parent}</a> and is managed by
+						<a href={`/sites/${encodeURIComponent(site.managedBy)}`}>{site.managedBy}</a>. DNS and HTTPS stay
+						here. Zone hosting does not apply to a reverse-proxied tenant.
+					</p>
+				{:else}
+					<p class="wbr-muted">
+						This site is a subdomain of
+						<a href={`/sites/${encodeURIComponent(site.parent)}/domains`}>{site.parent}</a>. Manage subdomains on
+						the parent — or enable <strong>Zone</strong> below to host tenants under this hostname (e.g.
+						<code>app.{site.name}</code>).
+					</p>
+					<div class="zone-row">
+						<label class="zone-toggle">
+							<input
+								type="checkbox"
+								checked={false}
+								disabled={zoneBusy}
+								onchange={(e) => setZone((e.currentTarget as HTMLInputElement).checked)}
+							/>
+							<span>Zone — allow subdomains under this site</span>
+						</label>
+					</div>
+				{/if}
 			</Card>
 		{:else}
 			{#if site.zone}
@@ -565,9 +623,13 @@
 				{:else}
 					<ul class="subs">
 						{#each subdomains as sub (sub)}
+							{@const child = childSite(sub)}
 							<li>
 								<Icon name="globe" size={15} />
 								<a href={`/sites/${encodeURIComponent(sub)}`}>{sub}</a>
+								{#if isManagedProxy(child)}
+									<span class="wbr-badge info" title={`Managed by ${child?.managed_by}`}>managed</span>
+								{/if}
 								<button
 									class="wbr-btn-danger sm"
 									type="button"
@@ -709,6 +771,35 @@
 				</Card>
 			{/if}
 		{/if}
+		<Card title="Site-manage grants" description="Allow this site process to reverse-proxy new hostnames to another app, and reserve extra DNS labels on a zone.">
+			<form class="site-manage-form" onsubmit={saveSiteManage}>
+				<label class="wbr-field">
+					<span>Proxy targets</span>
+					<input
+						bind:value={proxyTargets}
+						placeholder="guest.example.com"
+						autocomplete="off"
+						spellcheck="false"
+						disabled={siteManageBusy}
+					/>
+					<span class="hint">Comma-separated hostnames this site may use as <code>upstream_site</code>. Empty means proxy only to itself.</span>
+				</label>
+				<label class="wbr-field">
+					<span>Reserved labels</span>
+					<input
+						bind:value={reservedLabels}
+						placeholder="www, api, app"
+						autocomplete="off"
+						spellcheck="false"
+						disabled={siteManageBusy}
+					/>
+					<span class="hint">Extra labels blocked for SDK <code>AddSubdomain</code> under this zone. Built-in names such as <code>admin</code> and <code>www</code> are always reserved.</span>
+				</label>
+				<button class="wbr-btn" type="submit" disabled={siteManageBusy}>
+					{siteManageBusy ? 'Saving…' : 'Save grants'}
+				</button>
+			</form>
+		</Card>
 	</div>
 </div>
 
@@ -840,8 +931,7 @@
 	}
 
 	.subs li {
-		display: grid;
-		grid-template-columns: auto 1fr auto;
+		display: flex;
 		gap: 0.6rem;
 		align-items: center;
 		padding: 0.6rem 1.25rem;
@@ -854,9 +944,23 @@
 	}
 
 	.subs a {
+		flex: 1;
+		min-width: 0;
 		font-weight: 700;
 		text-decoration: none;
 		overflow-wrap: anywhere;
+	}
+
+	.site-manage-form {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+	.site-manage-form .hint {
+		display: block;
+		margin-top: 0.25rem;
+		font-size: 0.8rem;
+		color: var(--wbr-muted, #6b7280);
 	}
 
 	.zone-row {
