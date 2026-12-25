@@ -52,6 +52,7 @@ Usage:
   weborc logout
   weborc validate [webor.yaml]
   weborc secrets set KEY
+  weborc secrets put-file NAME PATH [--env KEY]
   weborc apply [--dry-run] [--prune] [--resume id] [--json] [--file webor.yaml]
 
 The panel URL is the one you pass to login. Root approval stays on the server: sudo wbr approve <id>
@@ -171,8 +172,11 @@ func runValidate(args []string) int {
 }
 
 func runSecrets(args []string) int {
+	if len(args) >= 1 && args[0] == "put-file" {
+		return runSecretPutFile(args[1:])
+	}
 	if len(args) != 2 || args[0] != "set" {
-		fmt.Fprintln(os.Stderr, "usage: weborc secrets set KEY")
+		fmt.Fprintln(os.Stderr, "usage: weborc secrets set KEY\n       weborc secrets put-file NAME PATH [--env KEY]")
 		return exitInvalid
 	}
 	creds, err := loadCreds()
@@ -204,6 +208,76 @@ func runSecrets(args []string) int {
 		return exitFrom(out, status)
 	}
 	fmt.Println("secret stored")
+	return 0
+}
+
+func runSecretPutFile(args []string) int {
+	envKey := ""
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--env" {
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "usage: weborc secrets put-file NAME PATH [--env KEY]")
+				return exitInvalid
+			}
+			envKey = args[i+1]
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	if len(rest) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: weborc secrets put-file NAME PATH [--env KEY]")
+		return exitInvalid
+	}
+	name, path := rest[0], rest[1]
+	creds, err := loadCreds()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "not logged in")
+		return exitLogin
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitInvalid
+	}
+	file, err := readManifest("webor.yaml")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitInvalid
+	}
+	urlPath := "/api/sites/" + file.Site + "/secret-files/" + url.PathEscape(name)
+	if envKey != "" {
+		urlPath += "?env=" + url.QueryEscape(envKey)
+	}
+	req, err := http.NewRequest(http.MethodPut, creds.PanelURL+urlPath, bytes.NewReader(data))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	req.Header.Set("Authorization", "Bearer "+creds.AccessToken)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	if resp.StatusCode >= 300 {
+		fmt.Fprintf(os.Stderr, "secrets put-file failed: %v\n", out["error"])
+		return exitFrom(out, resp.StatusCode)
+	}
+	if p, _ := out["path"].(string); p != "" {
+		fmt.Println("secret file stored at", p)
+	} else {
+		fmt.Println("secret file stored")
+	}
+	if envKey != "" {
+		fmt.Println("environment", envKey, "set to that path")
+	}
 	return 0
 }
 

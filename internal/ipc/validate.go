@@ -1317,6 +1317,14 @@ func ValidateApplyUpdateArgs(a ApplyUpdateArgs) error {
 }
 
 // ValidateSetPanelListenHostArgs validates SetPanelListenHost.
+// ValidateMaterializeSiteSecretFilesArgs checks domain and optional state dir.
+func ValidateMaterializeSiteSecretFilesArgs(a MaterializeSiteSecretFilesArgs) error {
+	if err := ValidateDomain(a.Domain); err != nil {
+		return err
+	}
+	return validateStateDir(a.StateDir)
+}
+
 func ValidateSetPanelListenHostArgs(a SetPanelListenHostArgs) error {
 	if err := panelenv.ValidateListenHost(a.Host); err != nil {
 		return err

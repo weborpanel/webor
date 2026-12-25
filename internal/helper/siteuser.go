@@ -109,6 +109,9 @@ func (o *Ops) CreateSiteUser(domain string) error {
 	if err := logging.EnsureSiteLogsDir(domain); err != nil {
 		return fmt.Errorf("logs dir: %w", err)
 	}
+	if err := o.MaterializeSiteSecretFiles(domain, ""); err != nil {
+		return fmt.Errorf("secret files: %w", err)
+	}
 	return nil
 }
 

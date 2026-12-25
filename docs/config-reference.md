@@ -67,6 +67,7 @@ sites:
 - Children (`parent:`) cannot declare `databases` or `cache`.
 - Blank database `id` on create becomes `slug(parent)`.
 - Passwords are not stored in this file; they live under `state/secrets/`.
+- A credential file that cannot fit on one env line is uploaded on Serving paths → Environment, or with `weborc secrets put-file`. Webor keeps the canonical copy at `state/secrets/<site>.files/<name>` (mode 0600) and a site-readable copy at `/srv/sites/<site>/secret-files/<name>`. Set the process env key, for example `FIREBASE_CREDENTIALS`, to that runtime path. The panel lists name, size, and path and does not reveal the file again. Proxy hostnames have no process, so they cannot hold a secret file. Backups include both copies.
 - `cron:` oneshots live under `crons/<name>/`; `jobs:` (Processes UI) under `processes/<name>/`. Both need systemd; timers need `timers.target` (`wbr doctor` checks it).
 - Panel tabs **Crons** / **Processes** edit these via HTTP API (no step-up approval).
 - **Limits:** panel Settings offers presets for memory, CPU, and disk, plus an upload size (No limit, or 64M / 256M / 1G / 5G, or any custom size such as `2G`). Disk default for new sites is `10M`; disk presets run through `10G`. Upload size defaults to no cap. Changing memory or CPU rewrites site units (routine helper op, no approval).

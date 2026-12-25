@@ -20,11 +20,14 @@
 	const site = getSite();
 	const MAX_BACKENDS = 8;
 	const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+	const SECRET_MAX_BYTES = 64 * 1024;
+	const SECRET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
 	type RuntimeMode = 'binary' | 'node' | 'custom';
 	type ArtifactKind = 'zip' | 'binary';
 	type DetailTab = 'service' | 'artifact' | 'files' | 'runtime' | 'settings' | 'environment' | 'logs';
 	type EnvKey = { name: string; set?: boolean };
+	type SecretFile = { name: string; size?: number; mod_time?: string; path?: string };
 	type FsEntry = { name: string; type: string; size?: number; mtime?: number };
 	type RouteInfo = {
 		enabled?: boolean;
@@ -98,6 +101,17 @@
 	let envNewKey = $state('');
 	let envNewValue = $state('');
 	let envBusy = $state(false);
+	let secretFiles = $state.raw<SecretFile[]>([]);
+	let secretLoading = $state(false);
+	let secretError = $state('');
+	let secretLoaded = $state(false);
+	let secretProxyOnly = $state(false);
+	let secretBusy = $state(false);
+	let secretUpload = $state<File | null>(null);
+	let secretName = $state('');
+	let secretEnvKey = $state('');
+	let secretNameAuto = $state('');
+	let secretLoadSeq = 0;
 
 	let selected = $derived(backends.find((b) => b.name === selectedId) ?? null);
 	let wantEnvironmentTab = $derived(page.url.searchParams.get('tab') === 'environment');
@@ -262,6 +276,29 @@
 	function openEnvironmentTab() {
 		detailTab = 'environment';
 		void loadEnv();
+		void loadSecretFiles();
+	}
+
+	function secretFileBasename(file: File): string {
+		const raw = file.name.replace(/\\/g, '/');
+		const parts = raw.split('/');
+		return (parts[parts.length - 1] || file.name).trim();
+	}
+
+	function onSecretFileSelect(file: File | null) {
+		if (!file) {
+			if (secretName === secretNameAuto) secretName = '';
+			secretNameAuto = '';
+			return;
+		}
+		const base = secretFileBasename(file);
+		if (!secretName.trim() || secretName === secretNameAuto) secretName = base;
+		secretNameAuto = base;
+	}
+
+	function beginSecretReplace(name: string) {
+		secretName = name;
+		secretNameAuto = '';
 	}
 
 	function clearEnvSecrets() {
@@ -272,6 +309,7 @@
 	}
 
 	async function loadEnv() {
+		void loadSecretFiles();
 		envLoading = true;
 		envError = '';
 		clearEnvSecrets();
@@ -292,6 +330,119 @@
 			envLoaded = false;
 		} finally {
 			envLoading = false;
+		}
+	}
+
+	async function loadSecretFiles() {
+		const seq = ++secretLoadSeq;
+		secretLoading = true;
+		secretError = '';
+		try {
+			const r = await request<{ files?: SecretFile[]; proxy_only?: boolean }>(
+				site.path('/secret-files')
+			);
+			if (seq !== secretLoadSeq) return;
+			if (!r.ok) {
+				secretError = r.data.error || 'Could not load secret files';
+				secretFiles = [];
+				secretLoaded = false;
+				secretProxyOnly = false;
+				return;
+			}
+			secretFiles = (r.data.files ?? []).filter((f) => f.name);
+			secretProxyOnly = !!r.data.proxy_only;
+			secretLoaded = true;
+		} catch (e) {
+			if (seq !== secretLoadSeq) return;
+			secretError = errorMessage(e);
+			secretFiles = [];
+			secretLoaded = false;
+			secretProxyOnly = false;
+		} finally {
+			if (seq === secretLoadSeq) secretLoading = false;
+		}
+	}
+
+	async function saveSecretFile(e: SubmitEvent) {
+		e.preventDefault();
+		if (secretProxyOnly) return;
+		if (!secretUpload) {
+			secretError = 'Choose a file';
+			return;
+		}
+		if (secretUpload.size > SECRET_MAX_BYTES) {
+			secretError = 'File is larger than 64 KiB';
+			return;
+		}
+		const name = secretName.trim() || secretFileBasename(secretUpload);
+		if (!SECRET_NAME_RE.test(name)) {
+			secretError = 'File name must use letters, digits, dots, dashes, or underscores';
+			return;
+		}
+		const envKey = secretEnvKey.trim();
+		if (envKey && !ENV_KEY_RE.test(envKey)) {
+			secretError =
+				'Key must start with a letter or underscore and use only letters, digits, or underscores';
+			return;
+		}
+		secretBusy = true;
+		secretError = '';
+		try {
+			const query = envKey ? `?env=${encodeURIComponent(envKey)}` : '';
+			const r = await request<{ name?: string; path?: string; env?: string }>(
+				site.path(`/secret-files/${encodeURIComponent(name)}${query}`),
+				{
+					method: 'PUT',
+					body: secretUpload,
+					headers: { 'Content-Type': 'application/octet-stream' }
+				}
+			);
+			if (!r.ok) {
+				secretError = r.data.error || 'Could not save secret file';
+				toasts.error(secretError);
+				return;
+			}
+			toasts.success('Secret file saved. The panel will not show the contents again.');
+			secretUpload = null;
+			secretName = '';
+			secretNameAuto = '';
+			secretEnvKey = '';
+			await loadSecretFiles();
+			if (envKey) await loadEnv();
+		} catch (err) {
+			secretError = errorMessage(err);
+			toasts.error(secretError);
+		} finally {
+			secretBusy = false;
+		}
+	}
+
+	async function deleteSecretFile(name: string) {
+		const ok = await confirmDialog({
+			title: 'Delete secret file?',
+			message: `Remove ${name} from this site. The runtime copy is deleted.`,
+			confirmLabel: 'Delete',
+			danger: true
+		});
+		if (!ok) return;
+		secretBusy = true;
+		secretError = '';
+		try {
+			const r = await request(site.path(`/secret-files/${encodeURIComponent(name)}`), {
+				method: 'DELETE'
+			});
+			if (!r.ok) {
+				secretError = r.data.error || 'Could not delete secret file';
+				toasts.error(secretError);
+				return;
+			}
+			toasts.success('Secret file deleted.');
+			await loadSecretFiles();
+		} catch (e) {
+			secretError = errorMessage(e);
+			toasts.error(secretError);
+		} finally {
+			secretBusy = false;
 		}
 	}
 
@@ -796,6 +947,94 @@
 					{envBusy ? 'Saving…' : 'Add variable'}
 				</button>
 			</form>
+			<section class="secret-files">
+				<h3 class="env-add-title">Secret files</h3>
+				<p class="pane-hint">
+					A save copies the file where the site process can read it. After upload, the panel will
+					not show the contents again. Maximum size is 64 KiB.
+				</p>
+				{#if secretError}<p class="wbr-error">{secretError}</p>{/if}
+				{#if secretLoading && !secretLoaded}
+					<Skeleton lines={3} />
+				{:else if secretProxyOnly}
+					<p class="pane-hint">This hostname has no process, so it cannot hold a secret file.</p>
+				{:else}
+					{#if secretFiles.length === 0}
+						<p class="pane-hint">No secret files yet. Upload a file below.</p>
+					{:else}
+						<ul class="env-list">
+							{#each secretFiles as item (item.name)}
+								<li class="env-row">
+									<div class="env-head">
+										<div class="secret-id">
+											<code class="env-key">{item.name}</code>
+											<span class="secret-size">{formatBytes(item.size)}</span>
+										</div>
+										<div class="env-acts">
+											<button
+												type="button"
+												class="wbr-btn wbr-btn-ghost sm"
+												disabled={secretBusy}
+												onclick={() => beginSecretReplace(item.name)}
+											>
+												Replace
+											</button>
+											<button
+												type="button"
+												class="wbr-btn-danger sm"
+												disabled={secretBusy}
+												onclick={() => void deleteSecretFile(item.name)}
+											>
+												Delete
+											</button>
+										</div>
+									</div>
+									{#if item.path}
+										<CopyField value={item.path} label="Path" />
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					<form class="env-form add-env" onsubmit={saveSecretFile}>
+						<h3 class="env-add-title">Upload secret file</h3>
+						<FileDrop
+							bind:file={secretUpload}
+							label="Choose a secret file"
+							hint="JSON credentials or another small file, up to 64 KiB"
+							accept=".json,application/json,*/*"
+							disabled={secretBusy}
+							onselect={onSecretFileSelect}
+						/>
+						<label class="wbr-field">
+							<span>Stored file name</span>
+							<input
+								bind:value={secretName}
+								placeholder={secretUpload ? secretFileBasename(secretUpload) : 'firebase-adminsdk.json'}
+								disabled={secretBusy}
+								autocomplete="off"
+								spellcheck="false"
+							/>
+							<span class="hint">Optional. Defaults to the selected file’s basename.</span>
+						</label>
+						<label class="wbr-field">
+							<span>Environment key</span>
+							<input
+								bind:value={secretEnvKey}
+								placeholder="FIREBASE_CREDENTIALS"
+								disabled={secretBusy}
+								autocomplete="off"
+								spellcheck="false"
+							/>
+							<span class="hint">Optional. Sets this key to the runtime path.</span>
+						</label>
+						<button class="wbr-btn" type="submit" disabled={secretBusy || !secretUpload}>
+							<Icon name="upload" size={15} />
+							{secretBusy ? 'Saving…' : 'Save secret file'}
+						</button>
+					</form>
+				{/if}
+			</section>
 		</section>
 	{/snippet}
 
@@ -1828,6 +2067,25 @@
 		margin: 0;
 		font-size: 0.95rem;
 		font-weight: 700;
+	}
+
+	.secret-files {
+		margin-top: 0.35rem;
+		padding-top: 1rem;
+		border-top: 1px solid var(--border);
+		display: grid;
+		gap: 0.75rem;
+	}
+
+	.secret-id {
+		display: grid;
+		gap: 0.15rem;
+		min-width: 0;
+	}
+
+	.secret-size {
+		font-size: 0.8rem;
+		color: var(--muted);
 	}
 
 	.pane .wbr-facts a {

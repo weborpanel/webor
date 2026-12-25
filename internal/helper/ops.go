@@ -16,6 +16,8 @@ type Ops struct {
 	UploadsRoot string
 	// TrashMaxBytes overrides the per-site trash cap (default 1 GiB).
 	TrashMaxBytes int64
+	// StateDir is the panel state directory. Empty means /var/lib/webor.
+	StateDir string
 }
 
 // DefaultOps returns production defaults.

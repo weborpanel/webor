@@ -40,6 +40,7 @@ Tell the user to run these in their own terminal. Do not ask them to paste secre
 weborc login https://panel.example.com
 weborc validate
 weborc secrets set SESSION_SECRET
+weborc secrets put-file firebase-adminsdk.json ./firebase-adminsdk.json --env FIREBASE_CREDENTIALS
 weborc apply --dry-run
 weborc apply
 ```

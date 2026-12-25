@@ -36,6 +36,7 @@ func main() {
 	store := &auth.Store{DB: db}
 	alog := &audit.Logger{DB: db}
 	ops := helper.DefaultOps()
+	ops.StateDir = *stateDir
 	_ = ops.EnsureLogrotateSchedule()
 	// Refresh host units every start; full site/Caddy migrate once per version.
 	if err := ops.EnsureSystemUnits(); err != nil {

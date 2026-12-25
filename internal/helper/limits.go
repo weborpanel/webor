@@ -16,6 +16,11 @@ func (o *Ops) ApplySiteLimits(site config.Site) error {
 	if site.Name == "" {
 		return fmt.Errorf("domain is required")
 	}
+	if !config.IsProxyOnly(site) {
+		if err := o.MaterializeSiteSecretFiles(site.Name, ""); err != nil {
+			return fmt.Errorf("secret files: %w", err)
+		}
+	}
 	config.NormalizeLimits(&site.Limits)
 	if err := config.ValidateLimits(site.Limits); err != nil {
 		return err

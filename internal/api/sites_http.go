@@ -16,6 +16,7 @@ import (
 	"github.com/weborpanel/webor/internal/helper"
 	"github.com/weborpanel/webor/internal/ipc"
 	"github.com/weborpanel/webor/internal/reconcile"
+	"github.com/weborpanel/webor/internal/secretfiles"
 )
 
 // DefaultConfigPath is the production desired-state file.
@@ -84,6 +85,7 @@ func (s *Server) MountSites(mux *http.ServeMux) {
 	s.mountTokenRoutes(mux)
 	s.mountApplyRoutes(mux)
 	s.mountEnvRoutes(mux)
+	s.mountSecretFileRoutes(mux)
 	s.mountLimitsRoutes(mux)
 	s.mountDBAdminer(mux)
 }
@@ -630,6 +632,10 @@ func (s *Server) handleDeleteSite(w http.ResponseWriter, r *http.Request) {
 	}
 	if hadCache {
 		_ = s.dropSiteCache(name)
+	}
+	_ = secretfiles.RemoveSite(s.stateDir(), name)
+	for _, child := range removedChildren {
+		_ = secretfiles.RemoveSite(s.stateDir(), child)
 	}
 
 	filtered := cfg.Sites[:0]
