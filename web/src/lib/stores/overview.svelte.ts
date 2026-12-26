@@ -8,17 +8,24 @@ class OverviewStore {
 	error = $state('');
 	loadedAt = $state(0);
 	#inflight: Promise<void> | null = null;
+	#inflightDisk = false;
 
 	get sites() {
 		return this.data?.sites ?? [];
 	}
 
-	refresh(): Promise<void> {
-		if (this.#inflight) return this.#inflight;
+	refresh(opts?: { disk?: boolean }): Promise<void> {
+		const disk = Boolean(opts?.disk);
+		if (this.#inflight) {
+			if (!disk || this.#inflightDisk) return this.#inflight;
+			// A cached overview poll is already running; wait, then rescan disk.
+			return this.#inflight.then(() => this.refresh({ disk: true }));
+		}
 		this.loading = true;
+		this.#inflightDisk = disk;
 		this.#inflight = (async () => {
 			try {
-				this.data = await api<Overview>('/api/overview');
+				this.data = await api<Overview>(disk ? '/api/overview?disk=1' : '/api/overview');
 				this.error = '';
 				this.loadedAt = Date.now();
 			} catch (e) {
@@ -26,6 +33,7 @@ class OverviewStore {
 			} finally {
 				this.loading = false;
 				this.#inflight = null;
+				this.#inflightDisk = false;
 			}
 		})();
 		return this.#inflight;

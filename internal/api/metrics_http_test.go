@@ -256,3 +256,90 @@ sites:
 		t.Fatalf("sites panel site leaked managed fields: %+v", app)
 	}
 }
+
+func TestOverviewDiskRefresh(t *testing.T) {
+	dir := t.TempDir()
+	db, err := config.OpenDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	acct := &auth.Account{DB: db}
+	tok, _, err := acct.EnsureSetupToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acct.CompleteSetup(tok, "admin@example.com", "correct-horse"); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := acct.CreateSession("127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(`version: 1
+sites:
+  - name: example.com
+    type: static
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	diskBytes := int64(400)
+	sampler := &metrics.Sampler{
+		Sites: func() ([]config.Site, error) {
+			return []config.Site{{Name: "example.com"}}, nil
+		},
+		Usage: func(site config.Site, includeDisk bool) (metrics.SiteUsage, error) {
+			u := metrics.SiteUsage{MemBytes: 1, Active: true}
+			if includeDisk {
+				u.DiskBytes = diskBytes
+			}
+			return u, nil
+		},
+	}
+	if err := sampler.Tick(); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &api.Server{Account: acct, ConfigPath: filepath.Join(dir, "config.yaml"), Sampler: sampler}
+	mux := http.NewServeMux()
+	srv.MountMetrics(mux)
+	do := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: sess})
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	readDisk := func(path string) int64 {
+		t.Helper()
+		rec := do(path)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		var ov struct {
+			Sites []struct {
+				DiskBytes int64 `json:"disk_bytes"`
+			} `json:"sites"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
+			t.Fatal(err)
+		}
+		if len(ov.Sites) != 1 {
+			t.Fatalf("%s sites: %s", path, rec.Body.String())
+		}
+		return ov.Sites[0].DiskBytes
+	}
+
+	if got := readDisk("/api/overview"); got != 400 {
+		t.Fatalf("cached disk = %d", got)
+	}
+	diskBytes = 12
+	if got := readDisk("/api/overview"); got != 400 {
+		t.Fatalf("overview without disk=1 rescanned: %d", got)
+	}
+	if got := readDisk("/api/overview?disk=1"); got != 12 {
+		t.Fatalf("overview disk refresh = %d", got)
+	}
+}

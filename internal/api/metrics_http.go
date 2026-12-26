@@ -67,6 +67,13 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.Sampler != nil && r.URL.Query().Get("disk") == "1" {
+		if err := s.Sampler.RefreshDisk(); err != nil {
+			s.writeErr(w, 500, err.Error())
+			return
+		}
+	}
+
 	host := s.hostCollector().Static()
 	latest, sampled := s.Sampler.LatestHost()
 	if sampled {

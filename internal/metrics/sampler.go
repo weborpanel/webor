@@ -187,10 +187,12 @@ func (s *Sampler) sampleSites(now time.Time, ts int64) []SiteRow {
 		s.logf("metrics: list sites: %v", err)
 		return nil
 	}
+	s.mu.Lock()
 	if s.siteCPU == nil {
 		s.siteCPU = map[string]siteCPUMark{}
 		s.siteDisk = map[string]diskMark{}
 	}
+	s.mu.Unlock()
 	diskEvery := s.DiskEvery
 	if diskEvery <= 0 {
 		diskEvery = 15 * time.Minute
@@ -204,7 +206,10 @@ func (s *Sampler) sampleSites(now time.Time, ts int64) []SiteRow {
 			continue
 		}
 		seen[name] = true
+		s.mu.Lock()
 		dm, haveDisk := s.siteDisk[name]
+		prevCPU, haveCPU := s.siteCPU[name]
+		s.mu.Unlock()
 		includeDisk := !haveDisk || now.Sub(dm.at) >= diskEvery
 		u, err := s.Usage(site, includeDisk)
 		if err != nil {
@@ -212,32 +217,42 @@ func (s *Sampler) sampleSites(now time.Time, ts int64) []SiteRow {
 			continue
 		}
 		row := SiteRow{TS: ts, Site: name, MemBytes: u.MemBytes, Active: u.Active}
+		s.mu.Lock()
 		if includeDisk {
 			dm = diskMark{bytes: u.DiskBytes, at: now}
 			s.siteDisk[name] = dm
+		} else if cur, ok := s.siteDisk[name]; ok {
+			// RefreshDisk may have updated the cache while this tick was walking.
+			dm = cur
 		}
 		row.DiskBytes = dm.bytes
-		if prev, ok := s.siteCPU[name]; ok && u.CPUUsageUSec >= prev.usec {
-			if wall := now.Sub(prev.at).Microseconds(); wall > 0 {
-				row.CPUPct = clampPct(float64(u.CPUUsageUSec-prev.usec) / float64(wall) / ncpu * 100)
+		if haveCPU && u.CPUUsageUSec >= prevCPU.usec {
+			if wall := now.Sub(prevCPU.at).Microseconds(); wall > 0 {
+				row.CPUPct = clampPct(float64(u.CPUUsageUSec-prevCPU.usec) / float64(wall) / ncpu * 100)
 			}
 		}
 		row.CPUMax = row.CPUPct
 		s.siteCPU[name] = siteCPUMark{usec: u.CPUUsageUSec, at: now}
+		s.mu.Unlock()
 		rows = append(rows, row)
 	}
+	s.mu.Lock()
 	for name := range s.siteCPU {
 		if !seen[name] {
 			delete(s.siteCPU, name)
 			delete(s.siteDisk, name)
 		}
 	}
+	s.mu.Unlock()
 
 	latest := make(map[string]SiteRow, len(rows))
+	s.mu.Lock()
 	for _, r := range rows {
+		if dm, ok := s.siteDisk[r.Site]; ok {
+			r.DiskBytes = dm.bytes
+		}
 		latest[r.Site] = r
 	}
-	s.mu.Lock()
 	s.latestSites = latest
 	s.mu.Unlock()
 	return rows
@@ -263,4 +278,42 @@ func (s *Sampler) LatestSite(name string) (SiteRow, bool) {
 	defer s.mu.RUnlock()
 	r, ok := s.latestSites[strings.ToLower(name)]
 	return r, ok
+}
+
+// RefreshDisk walks every site now and updates the cached disk readings.
+// Dashboard refresh uses this so deleted files show up before the next DiskEvery tick.
+func (s *Sampler) RefreshDisk() error {
+	if s == nil || s.Sites == nil || s.Usage == nil {
+		return nil
+	}
+	sites, err := s.Sites()
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	for _, site := range sites {
+		name := strings.ToLower(strings.TrimSpace(site.Name))
+		if name == "" {
+			continue
+		}
+		u, err := s.Usage(site, true)
+		if err != nil {
+			s.logf("metrics: disk %s: %v", name, err)
+			continue
+		}
+		s.mu.Lock()
+		if s.siteDisk == nil {
+			s.siteDisk = map[string]diskMark{}
+		}
+		s.siteDisk[name] = diskMark{bytes: u.DiskBytes, at: now}
+		if s.latestSites == nil {
+			s.latestSites = map[string]SiteRow{}
+		}
+		row := s.latestSites[name]
+		row.Site = name
+		row.DiskBytes = u.DiskBytes
+		s.latestSites[name] = row
+		s.mu.Unlock()
+	}
+	return nil
 }

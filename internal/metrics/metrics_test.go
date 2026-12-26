@@ -213,6 +213,7 @@ func TestSamplerTick(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	var usec int64
 	diskCalls := 0
+	diskBytes := int64(1234)
 	s := &Sampler{
 		Store: st,
 		Host:  &HostCollector{ProcRoot: proc},
@@ -223,7 +224,7 @@ func TestSamplerTick(t *testing.T) {
 			u := SiteUsage{MemBytes: 42, CPUUsageUSec: usec, Active: true}
 			if includeDisk {
 				diskCalls++
-				u.DiskBytes = 1234
+				u.DiskBytes = diskBytes
 			}
 			return u, nil
 		},
@@ -261,6 +262,18 @@ func TestSamplerTick(t *testing.T) {
 	}
 	if diskCalls != 1 {
 		t.Fatalf("disk should be sampled once within DiskEvery, got %d", diskCalls)
+	}
+
+	diskBytes = 99
+	if err := s.RefreshDisk(); err != nil {
+		t.Fatal(err)
+	}
+	if diskCalls != 2 {
+		t.Fatalf("RefreshDisk should walk disk again, got %d", diskCalls)
+	}
+	site, ok = s.LatestSite("a.example")
+	if !ok || site.DiskBytes != 99 {
+		t.Fatalf("refreshed site = %+v ok=%v", site, ok)
 	}
 	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM metrics_site WHERE res = ?`, ResRaw).Scan(&n)
 	if n != 2 {

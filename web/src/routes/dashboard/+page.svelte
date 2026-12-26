@@ -221,7 +221,7 @@
 	}
 
 	function refreshAll() {
-		void overview.refresh();
+		void overview.refresh({ disk: true });
 		void host.load();
 		void loadEvents();
 		void loadPanel();
