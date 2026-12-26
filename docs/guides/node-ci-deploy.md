@@ -15,7 +15,7 @@ Legacy **`type: app`** sites still use `target: web`.
 1. Create a site (domain only).
 2. Setup wizard → **Static + API** (`/api`) or **SSR** (`/`), or add a path under **Serving paths**.
 3. Set runtime to Node (managed 20/22/24 or custom path) and entry (e.g. `server.js`). A custom node path still needs `runtime.version` so CI can install that major.
-4. On the route settings, list folders to keep, such as `uploads`. Deploy will not overwrite or delete them.
+4. On the route settings, list folders to keep, such as `uploads`. Deploy keeps those folders and replaces the rest of the deploy directory.
 5. Upload size defaults to **No limit** (site Settings). Set a cap there if you want one.
 6. Mint a CI token. Use `ubuntu-22.04` and the same CPU arch as the VPS.
 

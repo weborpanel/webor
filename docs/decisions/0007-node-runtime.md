@@ -18,7 +18,7 @@ App sites often need Node. System `apt nodejs` is one version for the whole VPS 
 5. **ExecStart:** with Node runtime, `exec` is the script/entry (e.g. `server.js` or `./dist/index.js`). Unit becomes `ExecStart=<node> <abs-entry>` plus `PATH=<node-bin>:…`.
 6. **Curated majors in UI:** 20 / 22 / 24 LTS-oriented; exact patch resolved at ensure time and recorded under the runtimes dir.
 7. **Upload size** is `limits.upload_max` on the site. Empty means no cap (the default). Site Settings can set 64M, 256M, 1G, 5G, or a custom size.
-8. **Persist folders** (`routes[].persist`, example `uploads`) are never overwritten or deleted by a zip deploy. The deploy action leaves them out of the zip. The server skips those entries on extract and creates the directory if it is missing.
+8. **Zip deploy replaces the deploy root.** Serving-path, cron, and process zip deploys extract into a staging directory, then swap that tree into place. Files that are not in the zip are removed. A failed extract leaves the running tree unchanged. **Persist folders** (`routes[].persist`, example `uploads`) are kept across that replace and are never overwritten. The deploy action leaves them out of the zip. The server skips those entries on extract, moves existing persist directories into the new tree, and creates a persist directory if it is missing. Static `public/` deploys still overlay.
 
 ## Consequences
 

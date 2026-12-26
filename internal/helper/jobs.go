@@ -186,7 +186,7 @@ func (o *Ops) DeployProcessBinary(ctx context.Context, domain, job, binaryPath s
 	return dest, nil
 }
 
-// DeployProcessZip extracts a zip into processes/<job>/ and restarts if active.
+// DeployProcessZip replaces processes/<job>/ with the zip contents, keeping persist directories.
 func (o *Ops) DeployProcessZip(ctx context.Context, domain, job, zipPath string, persist []string) (string, error) {
 	root, err := o.deployTaskZip(domain, job, zipPath, false, persist)
 	if err != nil {

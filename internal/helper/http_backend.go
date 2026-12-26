@@ -225,14 +225,15 @@ func (o *Ops) DeployHTTPBackend(ctx context.Context, domain, id, binaryPath stri
 	return &DeployHTTPBackendResult{Binary: dest, ID: id}, nil
 }
 
-// DeployHTTPBackendZipResult is returned after extracting a zip into apis/<id>/.
+// DeployHTTPBackendZipResult is returned after replacing apis/<id>/ with a zip.
 type DeployHTTPBackendZipResult struct {
 	Root string `json:"root"`
 	ID   string `json:"id,omitempty"`
 }
 
-// DeployHTTPBackendZip extracts a zip into apis/<id>/ and restarts the backend unit.
-// persist directories are not overwritten and are created if missing.
+// DeployHTTPBackendZip replaces apis/<id>/ with the zip and restarts the backend unit.
+// persist directories are kept, not overwritten, and are created if missing.
+// A failed extract leaves the current tree in place.
 func (o *Ops) DeployHTTPBackendZip(ctx context.Context, domain, id, zipPath string, persist []string) (*DeployHTTPBackendZipResult, error) {
 	_ = ctx
 	domain = strings.ToLower(strings.TrimSpace(domain))
@@ -257,10 +258,7 @@ func (o *Ops) DeployHTTPBackendZip(ctx context.Context, domain, id, zipPath stri
 	if err := sites.EnsureAPIsDir(domain, id); err != nil {
 		return nil, err
 	}
-	if err := deploy.ExtractZipOpts(zipPath, root, deploy.ExtractOptions{
-		FlattenSingleTopDir: true,
-		SkipPrefixes:        persist,
-	}); err != nil {
+	if err := deploy.ReplaceZip(zipPath, root, persist); err != nil {
 		return nil, err
 	}
 	u := sites.Username(domain)

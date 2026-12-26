@@ -611,7 +611,7 @@ type DeployHTTPBackendArgs struct {
 	BinaryPath string `json:"binary_path"`
 }
 
-// DeployHTTPBackendZipArgs extracts a zip into apis/<id>/ and restarts the backend.
+// DeployHTTPBackendZipArgs replaces apis/<id>/ with a zip and restarts the backend.
 type DeployHTTPBackendZipArgs struct {
 	Domain  string   `json:"domain"`
 	ID      string   `json:"id,omitempty"`

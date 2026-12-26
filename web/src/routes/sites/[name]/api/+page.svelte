@@ -1595,7 +1595,7 @@
 										spellcheck="false"
 									/>
 									<span class="hint">
-										Comma-separated directories, relative to this path. Deploy will not overwrite or delete them.
+										Comma-separated directories, relative to this path. Deploy keeps them and replaces everything else.
 										Example: <code>uploads</code>.
 									</span>
 								</label>
