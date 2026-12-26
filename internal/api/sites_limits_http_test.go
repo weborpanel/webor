@@ -107,7 +107,12 @@ func TestPutSiteLimitsPresets(t *testing.T) {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		OK      bool `json:"ok"`
+		OK     bool `json:"ok"`
+		Limits struct {
+			MemoryMax string `json:"memory_max"`
+			CPUQuota  string `json:"cpu_quota"`
+			DiskQuota string `json:"disk_quota"`
+		} `json:"limits"`
 		Options struct {
 			Disk []struct {
 				Value string `json:"value"`
@@ -117,9 +122,31 @@ func TestPutSiteLimitsPresets(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || !got.OK {
 		t.Fatalf("body: %s err=%v", rec.Body.String(), err)
 	}
+	if got.Limits.MemoryMax != "512M" || got.Limits.CPUQuota != "100%" || got.Limits.DiskQuota != "2G" {
+		t.Fatalf("get limits=%+v body=%s", got.Limits, rec.Body.String())
+	}
 	for _, o := range got.Options.Disk {
 		if o.Value == "20G" {
 			t.Fatal("panel must not offer 20G")
 		}
+	}
+
+	req = httptest.NewRequest("PUT", "/api/sites/limits.test/limits", bytes.NewBufferString(
+		`{"memory_max":"512M","cpu_quota":"100%","disk_quota":"1G"}`,
+	))
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: sess})
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("put 1G: %d %s", rec.Code, rec.Body.String())
+	}
+	var put struct {
+		OK     bool `json:"ok"`
+		Limits struct {
+			DiskQuota string `json:"disk_quota"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &put); err != nil || !put.OK || put.Limits.DiskQuota != "1G" {
+		t.Fatalf("put body: %s err=%v", rec.Body.String(), err)
 	}
 }

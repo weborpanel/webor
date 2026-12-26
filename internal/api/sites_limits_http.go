@@ -15,6 +15,26 @@ func (s *Server) mountLimitsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/sites/{name}/limits", s.handlePutSiteLimits)
 }
 
+// siteLimitsView is the panel JSON shape for site limits. config.Limits has
+// yaml tags only, so encoding/json would otherwise emit Go field names.
+type siteLimitsView struct {
+	DiskQuota string `json:"disk_quota,omitempty"`
+	LogMax    string `json:"log_max,omitempty"`
+	MemoryMax string `json:"memory_max,omitempty"`
+	CPUQuota  string `json:"cpu_quota,omitempty"`
+	UploadMax string `json:"upload_max,omitempty"`
+}
+
+func limitsView(l config.Limits) siteLimitsView {
+	return siteLimitsView{
+		DiskQuota: l.DiskQuota,
+		LogMax:    l.LogMax,
+		MemoryMax: l.MemoryMax,
+		CPUQuota:  l.CPUQuota,
+		UploadMax: l.UploadMax,
+	}
+}
+
 func (s *Server) handleGetSiteLimits(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuth(w, r) {
 		return
@@ -35,7 +55,7 @@ func (s *Server) handleGetSiteLimits(w http.ResponseWriter, r *http.Request) {
 	host := s.hostCollector().Static()
 	s.writeJSON(w, 200, map[string]any{
 		"ok":     true,
-		"limits": site.Limits,
+		"limits": limitsView(site.Limits),
 		"options": map[string]any{
 			"memory": config.MemoryOptionsForHost(host.MemTotal),
 			"cpu":    config.CPUOptionsForHost(host.CPUCount),
@@ -104,7 +124,7 @@ func (s *Server) handlePutSiteLimits(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 500, "limits saved but units not updated: "+err.Error())
 		return
 	}
-	s.writeJSON(w, 200, map[string]any{"ok": true, "limits": site.Limits})
+	s.writeJSON(w, 200, map[string]any{"ok": true, "limits": limitsView(site.Limits)})
 }
 
 func (s *Server) applySiteLimits(site config.Site) error {

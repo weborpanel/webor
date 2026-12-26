@@ -17,8 +17,9 @@
 	const site = getSite();
 
 	type LimitOption = { value: string; label: string };
+	type SiteLimits = { memory_max?: string; cpu_quota?: string; disk_quota?: string; log_max?: string; upload_max?: string };
 	type LimitsPayload = ApiBase & {
-		limits?: { memory_max?: string; cpu_quota?: string; disk_quota?: string; log_max?: string; upload_max?: string };
+		limits?: SiteLimits;
 		options?: { memory?: LimitOption[]; cpu?: LimitOption[]; disk?: LimitOption[]; upload?: LimitOption[] };
 		note?: string;
 	};
@@ -62,6 +63,27 @@
 		return [...opts, { value: v, label: `${labelPrefix} ${v} (config.yaml)` }];
 	}
 
+	function applyLimits(limits: SiteLimits | undefined) {
+		memoryMax = limits?.memory_max ?? '';
+		cpuQuota = limits?.cpu_quota ?? '';
+		diskQuota = limits?.disk_quota || '10M';
+		uploadMax = limits?.upload_max ?? '';
+		uploadCustom =
+			uploadMax && !uploadOpts.some((o) => o.value.toLowerCase() === uploadMax.toLowerCase()) ? uploadMax : '';
+		if (uploadCustom) uploadMax = '';
+		customMemory = memoryMax && !memoryOpts.some((o) => o.value.toLowerCase() === memoryMax.toLowerCase()) ? memoryMax : '';
+		customCPU = cpuQuota && !cpuOpts.some((o) => o.value === cpuQuota) ? cpuQuota : '';
+		customDisk =
+			diskQuota &&
+			diskQuota !== '10M' &&
+			!diskOpts.some((o) => o.value.toLowerCase() === diskQuota.toLowerCase())
+				? diskQuota
+				: '';
+		memoryOpts = ensureOption(memoryOpts, customMemory, 'Custom');
+		cpuOpts = ensureOption(cpuOpts, customCPU, 'Custom');
+		diskOpts = ensureOption(diskOpts, customDisk, 'Custom');
+	}
+
 	async function loadLimits() {
 		loadingLimits = true;
 		try {
@@ -75,24 +97,7 @@
 			diskOpts = r.data.options?.disk ?? diskOpts;
 			uploadOpts = r.data.options?.upload ?? uploadOpts;
 			limitsNote = r.data.note ?? '';
-			memoryMax = r.data.limits?.memory_max ?? '';
-			cpuQuota = r.data.limits?.cpu_quota ?? '';
-			diskQuota = r.data.limits?.disk_quota || '10M';
-			uploadMax = r.data.limits?.upload_max ?? '';
-			uploadCustom =
-				uploadMax && !uploadOpts.some((o) => o.value.toLowerCase() === uploadMax.toLowerCase()) ? uploadMax : '';
-			if (uploadCustom) uploadMax = '';
-			customMemory = memoryMax && !memoryOpts.some((o) => o.value.toLowerCase() === memoryMax.toLowerCase()) ? memoryMax : '';
-			customCPU = cpuQuota && !cpuOpts.some((o) => o.value === cpuQuota) ? cpuQuota : '';
-			customDisk =
-				diskQuota &&
-				diskQuota !== '10M' &&
-				!diskOpts.some((o) => o.value.toLowerCase() === diskQuota.toLowerCase())
-					? diskQuota
-					: '';
-			memoryOpts = ensureOption(memoryOpts, customMemory, 'Custom');
-			cpuOpts = ensureOption(cpuOpts, customCPU, 'Custom');
-			diskOpts = ensureOption(diskOpts, customDisk, 'Custom');
+			applyLimits(r.data.limits);
 		} catch (e) {
 			toasts.error(errorMessage(e));
 		} finally {
@@ -109,17 +114,18 @@
 		try {
 			const r = await request<LimitsPayload>(`/api/sites/${encodeURIComponent(site.name)}/limits`, {
 				method: 'PUT',
-				body: JSON.stringify({
+				json: {
 					memory_max: memoryMax,
 					cpu_quota: cpuQuota,
 					disk_quota: diskQuota,
 					upload_max: uploadCustom.trim() || uploadMax
-				})
+				}
 			});
 			if (!r.ok) {
 				toasts.error(r.data.error || 'Could not save limits');
 				return;
 			}
+			if (r.data.limits) applyLimits(r.data.limits);
 			toasts.success('Resource limits saved');
 			await overview.refresh();
 			await loadLimits();
