@@ -14,6 +14,19 @@ export function isManagedProxy(hint?: SiteNavHint | null): boolean {
 	return Boolean(hint?.managed_by?.trim()) && hint?.proxy_only === true;
 }
 
+/** Sites the panel treats as first-class apps and static hosts. */
+export function isPrimarySite(hint?: SiteNavHint | null): boolean {
+	return !isManagedProxy(hint);
+}
+
+export function managedProxyLabel(count: number): string {
+	return count === 1 ? '1 managed host' : `${count} managed hosts`;
+}
+
+export function managedHostHref(): string {
+	return '/sites?view=managed';
+}
+
 export function siteNavHint(site?: SiteNavHint | null): SiteNavHint {
 	return {
 		type: site?.type,

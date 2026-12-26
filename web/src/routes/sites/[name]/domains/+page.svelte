@@ -12,6 +12,7 @@
 	import { confirmDialog } from '#lib/stores/confirm.svelte.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
 	import { isManagedProxy } from '#lib/siteNav.ts';
+	import { siteStatus } from '#lib/siteStatus.ts';
 
 	const site = getSite();
 
@@ -36,6 +37,7 @@
 	let subName = $state('');
 	let subBusy = $state(false);
 	let subRemoving = $state('');
+	let managedQuery = $state('');
 	let zoneBusy = $state(false);
 	let proxyTargets = $state('');
 	let reservedLabels = $state('');
@@ -84,6 +86,22 @@
 
 	let serverIPv4 = $derived(serverIPv4s[0] || '');
 	let hasServerIP = $derived(serverIPv4s.length > 0 || serverIPv6s.length > 0);
+
+	let overviewReady = $derived(overview.data != null);
+	let classifyingSubs = $derived(subdomains.length > 0 && !overviewReady);
+	let primarySubs = $derived(
+		subdomains.filter((sub) => {
+			const child = childSite(sub);
+			if (child) return !isManagedProxy(child);
+			return overviewReady;
+		})
+	);
+	let managedSubs = $derived(subdomains.filter((sub) => isManagedProxy(childSite(sub))));
+	let filteredManagedSubs = $derived.by(() => {
+		const q = managedQuery.trim().toLowerCase();
+		if (!q) return managedSubs;
+		return managedSubs.filter((sub) => sub.toLowerCase().includes(q));
+	});
 
 	function statusTone(s: string): 'ok' | 'warn' | 'danger' | 'neutral' {
 		if (s === 'ok' || s === 'pass') return 'ok';
@@ -616,20 +634,16 @@
 				</Card>
 			{/if}
 			<Card title="Subdomains" description="Separate sites that share this site's databases and cache" flush>
-				{#if subLoading && subdomains.length === 0}
+				{#if (subLoading && subdomains.length === 0) || classifyingSubs}
 					<div class="pad"><Skeleton lines={2} /></div>
-				{:else if subdomains.length === 0}
+				{:else if primarySubs.length === 0 && managedSubs.length === 0}
 					<EmptyState icon="globe" title="No subdomains" description={`e.g. app.${site.name} or api.${site.name}`} compact />
-				{:else}
+				{:else if primarySubs.length}
 					<ul class="subs">
-						{#each subdomains as sub (sub)}
-							{@const child = childSite(sub)}
+						{#each primarySubs as sub (sub)}
 							<li>
 								<Icon name="globe" size={15} />
 								<a href={`/sites/${encodeURIComponent(sub)}`}>{sub}</a>
-								{#if isManagedProxy(child)}
-									<span class="wbr-badge info" title={`Managed by ${child?.managed_by}`}>managed</span>
-								{/if}
 								<button
 									class="wbr-btn-danger sm"
 									type="button"
@@ -667,6 +681,86 @@
 					</form>
 				{/snippet}
 			</Card>
+
+			{#if managedSubs.length}
+				<Card title="Managed hosts" description="Reverse-proxied hostnames created for this zone" flush>
+					{#snippet actions()}
+						<span class="wbr-badge info">{managedSubs.length}</span>
+					{/snippet}
+					<div class="managed-toolbar">
+						<label class="managed-search">
+							<Icon name="search" size={14} />
+							<span class="visually-hidden">Search managed hosts</span>
+							<input
+								bind:value={managedQuery}
+								placeholder="Search hostnames…"
+								autocomplete="off"
+								spellcheck="false"
+							/>
+						</label>
+						<span class="managed-count">{filteredManagedSubs.length} of {managedSubs.length}</span>
+					</div>
+					{#if filteredManagedSubs.length === 0}
+						<p class="wbr-muted managed-empty">No managed hosts match.</p>
+					{:else}
+						<div class="table-wrap">
+							<table class="wbr-table managed-table">
+								<thead>
+									<tr>
+										<th>Hostname</th>
+										<th>HTTPS</th>
+										<th>Status</th>
+										<th><span class="visually-hidden">Actions</span></th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each filteredManagedSubs as sub (sub)}
+										{@const child = childSite(sub)}
+										<tr>
+											<td>
+												<a class="managed-host" href={`/sites/${encodeURIComponent(sub)}`}>{sub}</a>
+												{#if child?.managed_by}
+													<span class="wbr-badge info" title={`Managed by ${child.managed_by}`}>
+														managed by {child.managed_by}
+													</span>
+												{/if}
+											</td>
+											<td>
+												{#if child?.https}
+													<span class="wbr-badge ok"><Icon name="lock" size={11} /> HTTPS</span>
+												{:else if child}
+													<span class="wbr-badge warn">HTTP only</span>
+												{:else}
+													<span class="wbr-muted">—</span>
+												{/if}
+											</td>
+											<td>
+												{#if child}
+													{@const st = siteStatus(child)}
+													<StatusPill tone={st.tone} label={st.label} />
+												{:else}
+													<span class="wbr-muted">—</span>
+												{/if}
+											</td>
+											<td class="managed-actions">
+												<button
+													class="wbr-btn-danger sm"
+													type="button"
+													disabled={subRemoving === sub}
+													onclick={() => removeSubdomain(sub)}
+													aria-label={`Delete ${sub}`}
+												>
+													{#if subRemoving === sub}…{:else}<Icon name="trash" size={13} />{/if}
+												</button>
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+				</Card>
+			{/if}
 
 			{#if showPanelCard}
 				<Card title="Panel access" description="Publish the control panel on a subdomain of this site">
@@ -949,6 +1043,71 @@
 		font-weight: 700;
 		text-decoration: none;
 		overflow-wrap: anywhere;
+	}
+
+	.managed-toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.65rem 1.25rem 0.75rem;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.managed-search {
+		flex: 1 1 12rem;
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.35rem 0.55rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface-2);
+		color: var(--subtle);
+	}
+
+	.managed-search input {
+		flex: 1;
+		min-width: 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		font-size: 0.85rem;
+		color: var(--text);
+		outline: none;
+	}
+
+	.managed-count {
+		font-size: 0.8rem;
+		color: var(--subtle);
+		white-space: nowrap;
+	}
+
+	.managed-empty {
+		margin: 0;
+		padding: 0.85rem 1.25rem;
+		font-size: 0.88rem;
+	}
+
+	.managed-table td:first-child {
+		display: grid;
+		gap: 0.25rem;
+	}
+
+	.managed-host {
+		font-weight: 800;
+		color: var(--text);
+		text-decoration: none;
+		overflow-wrap: anywhere;
+	}
+
+	.managed-host:hover {
+		color: var(--accent);
+	}
+
+	.managed-actions {
+		text-align: right;
+		white-space: nowrap;
 	}
 
 	.site-manage-form {

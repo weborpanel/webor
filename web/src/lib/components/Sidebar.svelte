@@ -4,7 +4,7 @@
 	import Logo from './Logo.svelte';
 	import type { IconName } from '#lib/icons/paths.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
-	import { isManagedProxy, siteFromPath, siteNavHint, siteSections } from '#lib/siteNav.ts';
+	import { isManagedProxy, isPrimarySite, managedProxyLabel, siteFromPath, siteNavHint, siteSections } from '#lib/siteNav.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
 	import type { OverviewSite } from '#lib/types.ts';
 
@@ -17,6 +17,8 @@
 	let { open = $bindable(), onaddsite }: Props = $props();
 
 	let filter = $state('');
+	/** Parent site names whose managed-host group the user opened. */
+	let managedExpanded = $state<Record<string, boolean>>({});
 
 	type NavItem = { href: string; label: string; icon: IconName; external?: boolean };
 
@@ -31,9 +33,16 @@
 
 	let path = $derived(page.url.pathname);
 	let currentSite = $derived(siteFromPath(path).toLowerCase());
+	let primaryCount = $derived(overview.sites.filter((s) => isPrimarySite(s)).length);
+
+	type SiteGroup = {
+		site: OverviewSite;
+		primaryChildren: OverviewSite[];
+		managedChildren: OverviewSite[];
+	};
 
 	/** Top-level sites with their subdomains grouped underneath. */
-	let groups = $derived.by(() => {
+	let groups = $derived.by((): SiteGroup[] => {
 		const sites = overview.sites;
 		const q = filter.trim().toLowerCase();
 		const byParent: Record<string, OverviewSite[]> = {};
@@ -45,15 +54,53 @@
 		const names = new Set(sites.map((s) => s.name.toLowerCase()));
 		return sites
 			.filter((s) => !s.parent || !names.has(s.parent.toLowerCase()))
-			.map((s) => ({ site: s, children: byParent[s.name.toLowerCase()] ?? [] }))
+			.map((s) => {
+				const children = [...(byParent[s.name.toLowerCase()] ?? [])].sort((a, b) =>
+					a.name.localeCompare(b.name)
+				);
+				return {
+					site: s,
+					primaryChildren: children.filter((c) => isPrimarySite(c)),
+					managedChildren: children.filter((c) => isManagedProxy(c))
+				};
+			})
 			.filter(
 				(g) =>
 					!q ||
 					g.site.name.toLowerCase().includes(q) ||
-					g.children.some((c) => c.name.toLowerCase().includes(q))
+					g.primaryChildren.some((c) => c.name.toLowerCase().includes(q)) ||
+					g.managedChildren.some((c) => c.name.toLowerCase().includes(q))
 			)
 			.sort((a, b) => a.site.name.localeCompare(b.site.name));
 	});
+
+	function managedMatches(children: OverviewSite[], q: string) {
+		return q ? children.filter((c) => c.name.toLowerCase().includes(q)) : children;
+	}
+
+	function managedGroupOpen(g: SiteGroup) {
+		const q = filter.trim().toLowerCase();
+		if (managedExpanded[g.site.name]) return true;
+		if (g.managedChildren.some((c) => c.name.toLowerCase() === currentSite)) return true;
+		if (q && g.managedChildren.some((c) => c.name.toLowerCase().includes(q))) return true;
+		return false;
+	}
+
+	function visibleManagedChildren(g: SiteGroup) {
+		const q = filter.trim().toLowerCase();
+		const open = managedGroupOpen(g);
+		const current = g.managedChildren.find((c) => c.name.toLowerCase() === currentSite);
+		if (!open) return current ? [current] : [];
+		const listed = managedMatches(g.managedChildren, q);
+		if (current && !listed.some((c) => c.name.toLowerCase() === current.name.toLowerCase())) {
+			return [current, ...listed];
+		}
+		return listed;
+	}
+
+	function toggleManaged(g: SiteGroup) {
+		managedExpanded[g.site.name] = !managedGroupOpen(g);
+	}
 
 	function navActive(item: NavItem) {
 		if (item.external) return false;
@@ -122,8 +169,8 @@
 						<Icon name={item.icon} size={17} />
 						<span>{item.label}</span>
 						{#if item.external}<Icon name="external" size={13} class="ext" />{/if}
-						{#if item.href === '/sites' && overview.sites.length}
-							<span class="count">{overview.sites.length}</span>
+						{#if item.href === '/sites' && primaryCount}
+							<span class="count">{primaryCount}</span>
 						{/if}
 					</a>
 				</li>
@@ -152,11 +199,27 @@
 		{:else}
 			<ul>
 				{#each groups as g (g.site.name)}
+					{@const managedOpen = managedGroupOpen(g)}
+					{@const managedVisible = visibleManagedChildren(g)}
 					<li>
 						{@render siteLink(g.site, false)}
-						{#each g.children as child (child.name)}
+						{#each g.primaryChildren as child (child.name)}
 							{@render siteLink(child, true)}
 						{/each}
+						{#if g.managedChildren.length}
+							<button
+								type="button"
+								class="managed-toggle"
+								aria-expanded={managedOpen}
+								onclick={() => toggleManaged(g)}
+							>
+								<Icon name={managedOpen ? 'chevronDown' : 'chevronRight'} size={14} />
+								<span>{managedProxyLabel(g.managedChildren.length)}</span>
+							</button>
+							{#each managedVisible as child (child.name)}
+								{@render siteLink(child, true)}
+							{/each}
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -354,6 +417,28 @@
 		padding-left: 1.5rem;
 		font-size: 0.83rem;
 		color: var(--muted);
+	}
+
+	.managed-toggle {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		width: 100%;
+		padding: 0.4rem 0.65rem 0.4rem 1.5rem;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--muted);
+		font: inherit;
+		font-size: 0.83rem;
+		font-weight: 600;
+		cursor: pointer;
+		text-align: left;
+	}
+
+	.managed-toggle:hover {
+		background: var(--surface-3);
+		color: var(--text);
 	}
 
 	.site-link:hover {

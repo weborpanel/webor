@@ -4,7 +4,7 @@
 	import Icon from './Icon.svelte';
 	import type { IconName } from '#lib/icons/paths.ts';
 	import { overview, recentSites } from '#lib/stores/overview.svelte.ts';
-	import { isManagedProxy, siteFromPath, siteNavHint, siteSections } from '#lib/siteNav.ts';
+	import { isManagedProxy, isPrimarySite, managedHostHref, siteFromPath, siteNavHint, siteSections } from '#lib/siteNav.ts';
 	import { theme } from '#lib/stores/theme.svelte.ts';
 
 	type Props = {
@@ -61,17 +61,43 @@
 			const rb = recent.indexOf(b.name.toLowerCase());
 			return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || a.name.localeCompare(b.name);
 		});
+		const q = query.trim().toLowerCase();
+		const managedCount = sites.filter((s) => isManagedProxy(s)).length;
+		if (managedCount) {
+			out.push({
+				id: 'nav:managed',
+				label: 'Managed hosts',
+				hint: managedCount === 1 ? '1 host' : `${managedCount} hosts`,
+				group: 'Navigate',
+				icon: 'globe',
+				run: nav(managedHostHref())
+			});
+		}
 		for (const s of sites) {
+			if (!q && !isPrimarySite(s)) continue;
+			if (q && isManagedProxy(s)) continue;
 			out.push({
 				id: `site:${s.name}`,
 				label: s.name,
-				hint: isManagedProxy(s) ? `managed by ${s.managed_by}` : s.type,
+				hint: s.type,
 				group: 'Sites',
 				icon: 'globe',
 				run: nav(`/sites/${encodeURIComponent(s.name)}`)
 			});
 		}
-		const q = query.trim().toLowerCase();
+		if (q) {
+			for (const s of sites) {
+				if (!isManagedProxy(s)) continue;
+				out.push({
+					id: `managed:${s.name}`,
+					label: s.name,
+					hint: s.managed_by ? `managed by ${s.managed_by}` : 'managed',
+					group: 'Managed hosts',
+					icon: 'globe',
+					run: nav(`/sites/${encodeURIComponent(s.name)}`)
+				});
+			}
+		}
 		const sectionSites = q
 			? sites.filter((s) => q.includes(s.name.toLowerCase()) || s.name.toLowerCase().startsWith(q.split(' ')[0]))
 			: sites.filter((s) => s.name.toLowerCase() === current);

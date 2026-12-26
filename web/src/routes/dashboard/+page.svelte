@@ -20,7 +20,7 @@
 	import { request } from '#lib/api.ts';
 	import { formatBytes, formatDuration, formatPct, formatRate, pctOf } from '#lib/format.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
-	import { isManagedProxy } from '#lib/siteNav.ts';
+	import { isManagedProxy, isPrimarySite, managedHostHref } from '#lib/siteNav.ts';
 	import type { AuditEvent, OverviewSite } from '#lib/types.ts';
 
 	const host = new MetricsQuery('/api/metrics/host', '1h');
@@ -35,15 +35,22 @@
 	let data = $derived(overview.data);
 	let h = $derived(data?.host);
 	let sites = $derived(overview.sites);
+	let primarySites = $derived(sites.filter((s) => isPrimarySite(s)));
+	let managedSites = $derived(sites.filter((s) => isManagedProxy(s)));
 	let loading = $derived(!data && overview.loading);
 
 	const PALETTE = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)'];
 
 	const siteHref = (s: OverviewSite) => `/sites/${encodeURIComponent(s.name)}`;
 
-	let runningApps = $derived(sites.filter((s) => s.type === 'app' && s.active).length);
-	let apps = $derived(sites.filter((s) => s.type === 'app').length);
-	let httpsCount = $derived(sites.filter((s) => s.https).length);
+	let runningApps = $derived(primarySites.filter((s) => s.type === 'app' && s.active).length);
+	let apps = $derived(primarySites.filter((s) => s.type === 'app').length);
+	let httpsCount = $derived(primarySites.filter((s) => s.https).length);
+	let managedHttps = $derived(managedSites.filter((s) => s.https).length);
+	let sitesSub = $derived.by(() => {
+		const base = `${runningApps}/${apps} apps running · ${httpsCount} with HTTPS`;
+		return managedSites.length ? `${base} · ${managedSites.length} managed hosts` : base;
+	});
 
 	let spark = $derived(data?.host_spark?.series);
 
@@ -130,15 +137,26 @@
 				action: 'Review'
 			});
 		}
-		const noHttps = sites.filter((s) => !s.https);
-		if (noHttps.length && !data.https_disabled) {
+		const primaryNoHttps = primarySites.filter((s) => !s.https);
+		const managedNoHttps = managedSites.filter((s) => !s.https);
+		if (primaryNoHttps.length && !data.https_disabled) {
 			out.push({
 				key: 'https',
 				tone: 'info',
-				title: `${noHttps.length} site${noHttps.length === 1 ? '' : 's'} without HTTPS`,
-				detail: noHttps.slice(0, 3).map((s) => s.name).join(', ') + (noHttps.length > 3 ? '…' : ''),
-				href: `/sites/${encodeURIComponent(noHttps[0].name)}/domains`,
+				title: `${primaryNoHttps.length} site${primaryNoHttps.length === 1 ? '' : 's'} without HTTPS`,
+				detail: primaryNoHttps.slice(0, 3).map((s) => s.name).join(', ') + (primaryNoHttps.length > 3 ? '…' : ''),
+				href: `/sites/${encodeURIComponent(primaryNoHttps[0].name)}/domains`,
 				action: 'Set up'
+			});
+		}
+		if (managedNoHttps.length && !data.https_disabled) {
+			out.push({
+				key: 'https-managed',
+				tone: 'info',
+				title: `${managedNoHttps.length} managed host${managedNoHttps.length === 1 ? '' : 's'} without HTTPS`,
+				detail: 'Open the managed hosts list to review certificates.',
+				href: managedHostHref(),
+				action: 'Review'
 			});
 		}
 		if (!data.sampled) {
@@ -293,8 +311,8 @@
 		label="Sites"
 		icon="globe"
 		{loading}
-		value={String(sites.length)}
-		sub={`${runningApps}/${apps} apps running · ${httpsCount} with HTTPS`}
+		value={String(primarySites.length)}
+		sub={sitesSub}
 	/>
 </div>
 
@@ -434,42 +452,55 @@
 				</button>
 			</EmptyState>
 		{:else}
-			<table class="wbr-table">
-				<thead>
-					<tr>
-						<th>Site</th>
-						<th>Status</th>
-						<th class="num">CPU</th>
-						<th class="num">Memory</th>
-						<th class="num hide-sm">Disk</th>
-						<th class="hide-sm">Last hour</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each sites.slice(0, 8) as s (s.name)}
-						{@const st = siteStatus(s)}
+			{#if primarySites.length}
+				<table class="wbr-table">
+					<thead>
 						<tr>
-							<td>
-								<a class="site" href={siteHref(s)}>{s.name}</a>
-								<div class="tags">
-									<span class="wbr-badge neutral">{s.type}</span>
-									{#if s.https}<span class="wbr-badge ok"><Icon name="lock" size={11} /> HTTPS</span>{/if}
-									{#if isManagedProxy(s)}
-										<span class="wbr-badge info" title={`Managed by ${s.managed_by}`}>managed</span>
-									{/if}
-								</div>
-							</td>
-							<td><StatusPill tone={st.tone} label={st.label} /></td>
-							<td class="num">{formatPct(s.cpu_pct)}</td>
-							<td class="num">{formatBytes(s.mem_bytes)}</td>
-							<td class="num hide-sm">{formatBytes(s.disk_bytes)}</td>
-							<td class="spark hide-sm">
-								<Sparkline values={s.spark?.series.mem_bytes ?? []} color="var(--chart-3)" height={26} />
-							</td>
+							<th>Site</th>
+							<th>Status</th>
+							<th class="num">CPU</th>
+							<th class="num">Memory</th>
+							<th class="num hide-sm">Disk</th>
+							<th class="hide-sm">Last hour</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each primarySites.slice(0, 8) as s (s.name)}
+							{@const st = siteStatus(s)}
+							<tr>
+								<td>
+									<a class="site" href={siteHref(s)}>{s.name}</a>
+									<div class="tags">
+										<span class="wbr-badge neutral">{s.type}</span>
+										{#if s.https}<span class="wbr-badge ok"><Icon name="lock" size={11} /> HTTPS</span>{/if}
+										{#if isManagedProxy(s)}
+											<span class="wbr-badge info" title={`Managed by ${s.managed_by}`}>managed</span>
+										{/if}
+									</div>
+								</td>
+								<td><StatusPill tone={st.tone} label={st.label} /></td>
+								<td class="num">{formatPct(s.cpu_pct)}</td>
+								<td class="num">{formatBytes(s.mem_bytes)}</td>
+								<td class="num hide-sm">{formatBytes(s.disk_bytes)}</td>
+								<td class="spark hide-sm">
+									<Sparkline values={s.spark?.series.mem_bytes ?? []} color="var(--chart-3)" height={26} />
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/if}
+			{#if managedSites.length}
+				<div class={['managed-summary', primarySites.length && 'after-table']}>
+					<p>
+						{managedSites.length} managed host{managedSites.length === 1 ? '' : 's'}
+						· {managedHttps} with HTTPS
+					</p>
+					<a class="wbr-btn wbr-btn-ghost sm" href={managedHostHref()}>
+						View managed hosts <Icon name="chevronRight" size={14} />
+					</a>
+				</div>
+			{/if}
 		{/if}
 	</Card>
 
@@ -611,6 +642,26 @@
 
 	.spark {
 		width: 8rem;
+	}
+
+	.managed-summary {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		padding: 0.85rem 1.25rem;
+	}
+
+	.managed-summary.after-table {
+		border-top: 1px solid var(--border);
+	}
+
+	.managed-summary p {
+		margin: 0;
+		font-size: 0.88rem;
+		font-weight: 600;
+		color: var(--muted);
 	}
 
 	@media (max-width: 1100px) {

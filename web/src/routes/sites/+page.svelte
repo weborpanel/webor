@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Card from '#lib/components/Card.svelte';
 	import StatusPill from '#lib/components/StatusPill.svelte';
@@ -13,23 +15,39 @@
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { formatBytes, formatPct } from '#lib/format.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
-	import { isManagedProxy } from '#lib/siteNav.ts';
+	import { isManagedProxy, isPrimarySite } from '#lib/siteNav.ts';
 	import type { OverviewSite } from '#lib/types.ts';
 
 	type SortKey = 'name' | 'cpu' | 'mem' | 'disk';
+	type SitesView = 'sites' | 'managed' | 'all';
 
 	let query = $state('');
 	let typeFilter = $state<'all' | 'static' | 'app'>('all');
 	let statusFilter = $state<'all' | 'running' | 'idle' | 'nohttps'>('all');
 	let sortKey = $state<SortKey>('name');
 	let sortDesc = $state(false);
+	let localView = $state<'sites' | 'all'>('sites');
+	let view = $derived<SitesView>(
+		page.url.searchParams.get('view') === 'managed' ? 'managed' : localView
+	);
 
 	let sites = $derived(overview.sites);
 	let loading = $derived(!overview.data && overview.loading);
+	let primaryCount = $derived(sites.filter((s) => isPrimarySite(s)).length);
+	let managedCount = $derived(sites.filter((s) => isManagedProxy(s)).length);
+
+	let viewSites = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		if (view === 'managed') return sites.filter((s) => isManagedProxy(s));
+		if (view === 'all') return sites;
+		return sites.filter(
+			(s) => isPrimarySite(s) || (q !== '' && s.name.toLowerCase().includes(q))
+		);
+	});
 
 	let rows = $derived.by(() => {
 		const q = query.trim().toLowerCase();
-		const filtered = sites.filter((s) => {
+		const filtered = viewSites.filter((s) => {
 			if (q && !s.name.toLowerCase().includes(q) && !(s.parent ?? '').toLowerCase().includes(q)) return false;
 			if (typeFilter !== 'all' && s.type !== typeFilter) return false;
 			if (statusFilter === 'running' && !(s.type !== 'app' || s.active)) return false;
@@ -47,7 +65,7 @@
 		});
 	});
 
-	let filtersActive = $derived(!!query || typeFilter !== 'all' || statusFilter !== 'all');
+	let filtersActive = $derived(!!query || typeFilter !== 'all' || statusFilter !== 'all' || view !== 'sites');
 
 	function setSort(k: SortKey) {
 		if (sortKey === k) sortDesc = !sortDesc;
@@ -62,10 +80,25 @@
 		return sortDesc ? 'descending' : 'ascending';
 	}
 
+	function setView(next: SitesView) {
+		if (next === 'managed') {
+			void goto('/sites?view=managed', { replace: true, reset: false });
+			return;
+		}
+		localView = next;
+		if (page.url.searchParams.get('view') === 'managed') {
+			void goto('/sites', { replace: true, reset: false });
+		}
+	}
+
 	function clearFilters() {
 		query = '';
 		typeFilter = 'all';
 		statusFilter = 'all';
+		localView = 'sites';
+		if (page.url.searchParams.get('view') === 'managed') {
+			void goto('/sites', { replace: true, reset: false });
+		}
 	}
 
 	const siteHref = (s: OverviewSite, rest = '') => `/sites/${encodeURIComponent(s.name)}${rest}`;
@@ -93,7 +126,12 @@
 
 <PageHeader title="Sites" subtitle="Static and app sites hosted on this server">
 	{#snippet meta()}
-		{#if sites.length}<span class="wbr-badge neutral">{sites.length}</span>{/if}
+		{#if managedCount}
+			<span class="wbr-badge neutral">{primaryCount} sites</span>
+			<span class="wbr-badge info">{managedCount} managed</span>
+		{:else if sites.length}
+			<span class="wbr-badge neutral">{sites.length}</span>
+		{/if}
 	{/snippet}
 	{#snippet actions()}
 		<button type="button" class="wbr-btn" onclick={() => (ui.addSiteOpen = true)}>
@@ -112,6 +150,18 @@
 			<Icon name="search" size={15} />
 			<span class="visually-hidden">Search sites</span>
 			<input bind:value={query} placeholder="Search by domain…" autocomplete="off" spellcheck="false" />
+		</label>
+		<label class="select">
+			<span class="visually-hidden">View</span>
+			<select
+				class="wbr-input"
+				value={view}
+				onchange={(e) => setView((e.currentTarget as HTMLSelectElement).value as SitesView)}
+			>
+				<option value="sites">Sites</option>
+				<option value="managed">Managed hosts</option>
+				<option value="all">All</option>
+			</select>
 		</label>
 		<label class="select">
 			<span class="visually-hidden">Type</span>
@@ -133,7 +183,7 @@
 		{#if filtersActive}
 			<button type="button" class="wbr-btn wbr-btn-ghost sm" onclick={clearFilters}>Clear</button>
 		{/if}
-		<span class="result-count">{rows.length} of {sites.length}</span>
+		<span class="result-count">{rows.length} of {viewSites.length}</span>
 	</div>
 
 	{#if loading}
