@@ -420,8 +420,12 @@ func runUpdate(args []string) int {
 	}
 
 	if *approvalID != "" {
+		rep := update.NewReporter(os.Stderr)
+		rep.Begin(2)
+		rep.Step("Checking channel " + ch)
 		st, err := update.Check(ctx, update.CheckOptions{Channel: ch, BaseURL: base})
 		if err != nil {
+			rep.Fail()
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -434,18 +438,24 @@ func runUpdate(args []string) int {
 			ApprovalID:  *approvalID,
 		})
 		if *dryRun {
+			rep.Finish()
 			fmt.Printf("dry-run: would ApplyUpdate %s → %s (%s) approval=%s\n", st.Current, st.Latest, ch, *approvalID)
 			return 0
 		}
-		resp, err := ipc.Call(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpApplyUpdate, Args: raw})
+		rep.Step("Applying update via helper")
+		resp, err := ipc.CallTimeout(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpApplyUpdate, Args: raw}, 10*time.Minute)
 		if err != nil {
+			rep.Fail()
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		printResp(resp)
 		if !resp.OK {
+			rep.Fail()
+			printResp(resp)
 			return 1
 		}
+		rep.Finish()
+		printResp(resp)
 		return 0
 	}
 
@@ -453,26 +463,38 @@ func runUpdate(args []string) int {
 		_ = update.SaveChannelConfig(*envPath, ch, base)
 	}
 
-	res, err := update.Apply(ctx, update.ApplyOptions{
+	applyOpt := update.ApplyOptions{
 		Channel:      ch,
 		BaseURL:      base,
 		DryRun:       *dryRun,
 		Force:        *force,
 		SaveChannel:  *saveChannel || strings.TrimSpace(*channel) != "",
 		PanelEnvPath: *envPath,
-	})
+	}
+	rep := update.NewReporter(os.Stderr)
+	total := update.ApplyStepCount(applyOpt)
+	if !*dryRun {
+		total++
+	}
+	rep.Begin(total)
+	applyOpt.Progress = rep
+
+	res, err := update.Apply(ctx, applyOpt)
 	if err != nil {
+		rep.Fail()
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	if !res.DryRun {
 		// New wbr binary is on disk; this process is already the applied build when
 		// invoked again — for same-process apply, helper startup also migrates.
+		rep.Step("Running post-update migrate")
 		ops := helper.DefaultOps()
 		if migErr := ops.PostUpdateMigrate(""); migErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: post-update migrate: %v\n", migErr)
 		}
 	}
+	rep.Finish()
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(res)

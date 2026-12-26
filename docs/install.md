@@ -16,6 +16,8 @@ curl -fsSL https://webor.dev/install | sudo bash -s -- --skip-ptr
 curl -fsSL https://webor.dev/install | sudo bash -s -- --channel beta
 ```
 
+The installer prints numbered steps. On a terminal it also shows a spinner and download progress so long waits are visible.
+
 Releases: [guides/release-github.md](guides/release-github.md).
 
 ## From a git checkout
@@ -63,6 +65,7 @@ sudo wbr update apply -channel beta -save-channel
 (from the tarball / embedded copies), restarts `webor-helper` / `webor` /
 `webor-caddy` when needed, then re-renders site units and `caddy.json` (access
 logs). From beta.9 onward you should not need a manual unit edit after apply.
+Apply prints numbered steps on stderr; a terminal also shows download progress.
 
 Or re-run the public bootstrap:
 

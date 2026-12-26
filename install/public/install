@@ -14,6 +14,64 @@ LEGACY_S3_BASE_URL="https://webor-releases-360386317256.s3.ap-south-1.amazonaws.
 BASE_URL="${WEBOR_BASE_URL:-$DEFAULT_BASE_URL}"
 CHANNEL="${WEBOR_CHANNEL:-stable}"
 
+# --- progress (stderr; spinner/bar only on a TTY) --------------------------
+
+STEP_N=0
+STEP_TOTAL=7
+SPIN_PID=""
+
+progress_anim() {
+  [[ -t 2 ]] || return 1
+  [[ "${TERM:-}" != "dumb" ]] || return 1
+  return 0
+}
+
+progress_cleanup() {
+  spin_stop
+}
+
+spin_stop() {
+  if [[ -n "${SPIN_PID}" ]]; then
+    kill "${SPIN_PID}" 2>/dev/null || true
+    wait "${SPIN_PID}" 2>/dev/null || true
+    SPIN_PID=""
+    if progress_anim; then
+      printf '\r\033[K' >&2
+    fi
+  fi
+}
+
+spin_start() {
+  local msg="$1"
+  progress_anim || return 0
+  spin_stop
+  (
+    local frames='|/-\'
+    local i=0
+    while true; do
+      printf '\r      %s %s' "${frames:i:1}" "$msg" >&2
+      i=$(( (i + 1) % 4 ))
+      sleep 0.1
+    done
+  ) &
+  SPIN_PID=$!
+}
+
+step() {
+  STEP_N=$((STEP_N + 1))
+  spin_stop
+  printf '[%d/%d] %s\n' "$STEP_N" "$STEP_TOTAL" "$*" >&2
+}
+
+download() {
+  local url="$1" dest="$2"
+  if progress_anim; then
+    curl -fL --progress-bar "$url" -o "$dest"
+  else
+    curl -fsSL "$url" -o "$dest"
+  fi
+}
+
 # Parse bootstrap-only flags; remaining args go to install.sh.
 PASS=()
 while [[ $# -gt 0 ]]; do
@@ -72,7 +130,7 @@ need tar
 need sha256sum
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'progress_cleanup; rm -rf "$TMP"' EXIT
 
 TAR="webor-linux-${ARCH}.tar.gz"
 SUMS="SHA256SUMS"
@@ -86,20 +144,30 @@ else
   URL_SUMS="${BASE_URL}/${CHANNEL}/${SUMS}"
 fi
 
+step "Resolving channel ${CHANNEL} (${ARCH})"
 echo "[webor] channel=${CHANNEL}"
-echo "[webor] downloading ${URL_TAR}"
-curl -fsSL "$URL_TAR" -o "${TMP}/${TAR}"
-echo "[webor] downloading ${URL_SUMS}"
-curl -fsSL "$URL_SUMS" -o "${TMP}/${SUMS}"
 
+step "Downloading ${TAR}"
+echo "[webor] downloading ${URL_TAR}"
+download "$URL_TAR" "${TMP}/${TAR}"
+
+step "Downloading ${SUMS}"
+echo "[webor] downloading ${URL_SUMS}"
+download "$URL_SUMS" "${TMP}/${SUMS}"
+
+step "Verifying checksum"
+spin_start "checking SHA256SUMS"
 (
   cd "$TMP"
   # Verify only the tarball line from SHA256SUMS
-  grep -E "[[:space:]]${TAR}\$" "$SUMS" | sha256sum -c -
+  grep -E "[[:space:]]${TAR}\$" "$SUMS" | sha256sum -c --status -
 )
+spin_stop
 
-echo "[webor] extracting"
+step "Extracting release"
+spin_start "unpacking ${TAR}"
 tar -xzf "${TMP}/${TAR}" -C "$TMP"
+spin_stop
 ROOT="$(find "$TMP" -maxdepth 1 -type d -name 'webor-linux-*' | head -n1)"
 [[ -n "$ROOT" && -x "${ROOT}/install/install.sh" ]] || {
   echo "tarball layout unexpected (missing install/install.sh)" >&2
@@ -107,28 +175,30 @@ ROOT="$(find "$TMP" -maxdepth 1 -type d -name 'webor-linux-*' | head -n1)"
 }
 
 # Ensure Caddy exists (needed for site TLS later). Best-effort on Debian/Ubuntu or EL.
-if ! command -v caddy >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1; then
-    echo "[webor] installing caddy via apt"
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update -y
-    apt-get install -y caddy || echo "[webor] WARN: apt install caddy failed — continue; install Caddy manually then re-run"
+step "Ensuring Caddy is installed"
+if command -v caddy >/dev/null 2>&1; then
+  echo "[webor] caddy already installed: $(command -v caddy)"
+elif command -v apt-get >/dev/null 2>&1; then
+  echo "[webor] installing caddy via apt"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y caddy || echo "[webor] WARN: apt install caddy failed — continue; install Caddy manually then re-run"
+else
+  echo "[webor] installing Caddy official binary to /usr/bin/caddy"
+  ver="$(curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | grep -oE '"tag_name":[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"v/v/;s/"$//' )"
+  if [[ -z "$ver" ]]; then
+    echo "[webor] WARN: could not resolve Caddy release — install Caddy manually then re-run"
   else
-    echo "[webor] installing Caddy official binary to /usr/bin/caddy"
-    ver="$(curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | grep -oE '"tag_name":[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"v/v/;s/"$//' )"
-    if [[ -z "$ver" ]]; then
-      echo "[webor] WARN: could not resolve Caddy release — install Caddy manually then re-run"
-    else
-      ctmp="$(mktemp -d)"
-      curl -fsSL "https://github.com/caddyserver/caddy/releases/download/${ver}/caddy_${ver#v}_linux_${ARCH}.tar.gz" -o "${ctmp}/caddy.tgz" \
-        && tar -xzf "${ctmp}/caddy.tgz" -C "${ctmp}" \
-        && install -m 0755 "${ctmp}/caddy" /usr/bin/caddy \
-        || echo "[webor] WARN: Caddy binary install failed — install Caddy manually then re-run"
-      rm -rf "${ctmp}"
-    fi
+    ctmp="$(mktemp -d)"
+    download "https://github.com/caddyserver/caddy/releases/download/${ver}/caddy_${ver#v}_linux_${ARCH}.tar.gz" "${ctmp}/caddy.tgz" \
+      && tar -xzf "${ctmp}/caddy.tgz" -C "${ctmp}" \
+      && install -m 0755 "${ctmp}/caddy" /usr/bin/caddy \
+      || echo "[webor] WARN: Caddy binary install failed — install Caddy manually then re-run"
+    rm -rf "${ctmp}"
   fi
 fi
 
+step "Running install.sh"
 echo "[webor] running install.sh"
 # Persist the resolved base (migrate off S3 when using the default GH root).
 PERSIST_BASE="$BASE_URL"
@@ -136,4 +206,5 @@ if [[ "$PERSIST_BASE" == *webor-releases-360386317256* ]]; then
   PERSIST_BASE="$DEFAULT_BASE_URL"
 fi
 INSTALL_ARGS=(--yes --bin-dir "${ROOT}/bin" --channel "${CHANNEL}" --base-url "${PERSIST_BASE}")
+spin_stop
 exec "${ROOT}/install/install.sh" "${INSTALL_ARGS[@]}" "${PASS[@]+"${PASS[@]}"}"

@@ -33,7 +33,56 @@ CADDY_USER="caddy"
 
 log()  { printf '[webor-install] %s\n' "$*"; }
 warn() { printf '[webor-install] WARN: %s\n' "$*" >&2; }
-die()  { printf '[webor-install] ERROR: %s\n' "$*" >&2; exit 1; }
+die()  { progress_cleanup; printf '[webor-install] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# --- progress (stderr; spinner only on a TTY) ------------------------------
+
+STEP_N=0
+STEP_TOTAL=10
+SPIN_PID=""
+
+progress_anim() {
+  [[ -t 2 ]] || return 1
+  [[ "${TERM:-}" != "dumb" ]] || return 1
+  return 0
+}
+
+progress_cleanup() {
+  spin_stop
+}
+
+spin_stop() {
+  if [[ -n "${SPIN_PID}" ]]; then
+    kill "${SPIN_PID}" 2>/dev/null || true
+    wait "${SPIN_PID}" 2>/dev/null || true
+    SPIN_PID=""
+    if progress_anim; then
+      printf '\r\033[K' >&2
+    fi
+  fi
+}
+
+spin_start() {
+  local msg="$1"
+  progress_anim || return 0
+  spin_stop
+  (
+    local frames='|/-\'
+    local i=0
+    while true; do
+      printf '\r      %s %s' "${frames:i:1}" "$msg" >&2
+      i=$(( (i + 1) % 4 ))
+      sleep 0.1
+    done
+  ) &
+  SPIN_PID=$!
+}
+
+step() {
+  STEP_N=$((STEP_N + 1))
+  spin_stop
+  printf '[%d/%d] %s\n' "$STEP_N" "$STEP_TOTAL" "$*" >&2
+}
 
 usage() {
   cat <<'EOF'
@@ -228,7 +277,9 @@ a_for_name() {
 
 preflight_ptr() {
   local ip ptr fwd
+  spin_start "detecting public IPv4"
   ip="$(detect_public_ip)"
+  spin_stop
   if [[ -z "$ip" ]]; then
     warn "could not detect public IPv4; set --expected-a and configure DNS manually"
     return 0
@@ -333,7 +384,7 @@ install_restic() {
   if command -v apt-get >/dev/null 2>&1; then
     log "installing restic via apt"
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -y >/dev/null || true
+    apt-get update -y || true
     if apt-get install -y restic; then
       log "restic installed: $(command -v restic)"
       return 0
@@ -545,6 +596,7 @@ EOF
 
 enable_services() {
   write_bootstrap_caddy
+  spin_start "starting webor-helper and webor"
   systemctl enable --now webor-helper.service
   systemctl enable --now webor.service
   if [[ -f /etc/systemd/system/webor-caddy.service ]] && command -v caddy >/dev/null 2>&1; then
@@ -552,6 +604,7 @@ enable_services() {
   fi
   # Logrotate timer is installed by webor-helper on start; nudge once after install.
   /usr/local/bin/wbr logs rotate >/dev/null 2>&1 || true
+  spin_stop
   log "enabled webor-helper + webor"
 }
 
@@ -606,30 +659,46 @@ do_uninstall() {
 }
 
 do_install() {
+  trap 'progress_cleanup' EXIT
+
+  step "Checking OS and required commands"
   preflight_os
+
+  step "Checking ports 80 and 443"
   preflight_ports
+
+  step "Detecting public IP and PTR"
   preflight_ptr
 
   if [[ "$PANEL_PORT" -eq 0 ]]; then
     PANEL_PORT="$(random_high_port)"
   fi
+
+  step "Checking host firewall"
   detect_firewall
 
   if ! confirm "Install Webor into ${PREFIX} with panel on port ${PANEL_PORT}?"; then
     die "aborted"
   fi
 
+  step "Creating system users"
   ensure_user "$PANEL_USER" "$STATE_DIR"
   if ! id "$CADDY_USER" >/dev/null 2>&1; then
     ensure_user "$CADDY_USER" /var/lib/caddy
   fi
 
+  step "Installing binaries"
   install_binaries
+
+  step "Installing systemd units"
   install_units
+
+  step "Installing restic"
   install_restic
   # Always (re)assert state dir mode + SELinux Node labels — even on idempotent re-run.
   ensure_state_layout
 
+  step "Writing panel config"
   local token
   if [[ -f "${ETC_DIR}/panel.env" ]] && grep -q 'WBR_SETUP_TOKEN=' "${ETC_DIR}/panel.env" 2>/dev/null; then
     log "existing ${ETC_DIR}/panel.env kept (idempotent re-run)"
@@ -642,6 +711,7 @@ do_install() {
     write_panel_config "$PANEL_PORT" "$token"
   fi
 
+  step "Starting services"
   enable_services
   print_next_steps "$PANEL_PORT" "${token:-see ${ETC_DIR}/panel.env}"
 }

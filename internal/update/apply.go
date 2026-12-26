@@ -36,21 +36,25 @@ type ApplyOptions struct {
 	SkipRestart bool
 	// SkipUnits skips installing systemd units from the tarball.
 	SkipUnits bool
+	// Progress, if set, receives numbered step and download events.
+	Progress Progress
 }
 
 // ApplyResult summarizes a successful (or dry-run) apply.
 type ApplyResult struct {
-	From           string `json:"from"`
-	To             string `json:"to"`
-	Channel        string `json:"channel"`
-	DryRun         bool   `json:"dry_run"`
-	Restarted      bool   `json:"restarted"`
-	UnitsUpdated   bool   `json:"units_updated"`
-	BinDir         string `json:"bin_dir"`
+	From         string `json:"from"`
+	To           string `json:"to"`
+	Channel      string `json:"channel"`
+	DryRun       bool   `json:"dry_run"`
+	Restarted    bool   `json:"restarted"`
+	UnitsUpdated bool   `json:"units_updated"`
+	BinDir       string `json:"bin_dir"`
 }
 
 // Apply downloads, verifies, and installs the channel tarball.
 func Apply(ctx context.Context, opt ApplyOptions) (*ApplyResult, error) {
+	progressBegin(opt.Progress, ApplyStepCount(opt))
+	progressStep(opt.Progress, "Checking channel "+channelLabel(opt.Channel))
 	st, err := Check(ctx, CheckOptions{
 		BaseURL: opt.BaseURL,
 		Channel: opt.Channel,
@@ -58,12 +62,15 @@ func Apply(ctx context.Context, opt ApplyOptions) (*ApplyResult, error) {
 		Client:  opt.Client,
 	})
 	if err != nil {
+		progressFail(opt.Progress)
 		return nil, err
 	}
 	if opt.ExpectedVersion != "" && Normalize(opt.ExpectedVersion) != st.Latest {
+		progressFail(opt.Progress)
 		return nil, fmt.Errorf("channel latest %s does not match expected %s", st.Latest, Normalize(opt.ExpectedVersion))
 	}
 	if !opt.Force && !st.Newer {
+		progressFail(opt.Progress)
 		if st.Same {
 			return nil, fmt.Errorf("already on %s (use --force to reinstall)", st.Current)
 		}
@@ -94,39 +101,53 @@ func Apply(ctx context.Context, opt ApplyOptions) (*ApplyResult, error) {
 
 	tmp, err := os.MkdirTemp("", "webor-update-*")
 	if err != nil {
+		progressFail(opt.Progress)
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
 
 	tarName := filepath.Base(st.TarURL)
 	tarPath := filepath.Join(tmp, tarName)
-	if err := downloadFile(ctx, client, st.TarURL, tarPath); err != nil {
+	progressStep(opt.Progress, "Downloading "+tarName)
+	if err := downloadFile(ctx, client, st.TarURL, tarPath, opt.Progress); err != nil {
+		progressFail(opt.Progress)
 		return nil, fmt.Errorf("download tarball: %w", err)
 	}
 	sumsPath := filepath.Join(tmp, "SHA256SUMS")
-	if err := downloadFile(ctx, client, st.SumsURL, sumsPath); err != nil {
+	progressStep(opt.Progress, "Downloading SHA256SUMS")
+	if err := downloadFile(ctx, client, st.SumsURL, sumsPath, opt.Progress); err != nil {
+		progressFail(opt.Progress)
 		return nil, fmt.Errorf("download SHA256SUMS: %w", err)
 	}
+	progressStep(opt.Progress, "Verifying checksum")
 	if err := verifySHA256(sumsPath, tarPath, tarName); err != nil {
+		progressFail(opt.Progress)
 		return nil, err
 	}
 
 	extractDir := filepath.Join(tmp, "extract")
 	if err := os.MkdirAll(extractDir, 0o755); err != nil {
+		progressFail(opt.Progress)
 		return nil, err
 	}
+	progressStep(opt.Progress, "Extracting release")
 	if err := extractTarGz(tarPath, extractDir); err != nil {
+		progressFail(opt.Progress)
 		return nil, fmt.Errorf("extract: %w", err)
 	}
 	root, err := findReleaseRoot(extractDir)
 	if err != nil {
+		progressFail(opt.Progress)
 		return nil, err
 	}
+	progressStep(opt.Progress, "Installing binaries")
 	if err := installBins(filepath.Join(root, "bin"), binDir); err != nil {
+		progressFail(opt.Progress)
 		return nil, err
 	}
 
 	if !opt.SkipUnits {
+		progressStep(opt.Progress, "Refreshing systemd units")
 		unitDir := opt.UnitDir
 		if unitDir == "" {
 			unitDir = unitfiles.DefaultUnitDir
@@ -146,6 +167,7 @@ func Apply(ctx context.Context, opt ApplyOptions) (*ApplyResult, error) {
 			changed, unitErr = unitfiles.Install(uopt)
 		}
 		if unitErr != nil {
+			progressFail(opt.Progress)
 			return nil, fmt.Errorf("install units: %w", unitErr)
 		}
 		res.UnitsUpdated = changed
@@ -169,14 +191,24 @@ func Apply(ctx context.Context, opt ApplyOptions) (*ApplyResult, error) {
 	if opt.SkipRestart {
 		return res, nil
 	}
+	progressStep(opt.Progress, "Restarting services")
 	if err := restartUnits(); err != nil {
+		progressFail(opt.Progress)
 		return nil, fmt.Errorf("bins installed but restart failed: %w", err)
 	}
 	res.Restarted = true
 	return res, nil
 }
 
-func downloadFile(ctx context.Context, client *http.Client, url, dest string) error {
+func channelLabel(ch string) string {
+	ch = strings.ToLower(strings.TrimSpace(ch))
+	if ch == "" {
+		return "stable"
+	}
+	return ch
+}
+
+func downloadFile(ctx context.Context, client *http.Client, url, dest string, progress Progress) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -194,10 +226,31 @@ func downloadFile(ctx context.Context, client *http.Client, url, dest string) er
 		return err
 	}
 	defer f.Close()
-	if _, err := io.Copy(f, res.Body); err != nil {
+	var src io.Reader = res.Body
+	if progress != nil {
+		src = &progressReader{r: res.Body, total: res.ContentLength, p: progress}
+		progress.Download(0, res.ContentLength)
+	}
+	if _, err := io.Copy(f, src); err != nil {
 		return err
 	}
 	return f.Close()
+}
+
+type progressReader struct {
+	r       io.Reader
+	total   int64
+	written int64
+	p       Progress
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.written += int64(n)
+		p.p.Download(p.written, p.total)
+	}
+	return n, err
 }
 
 func verifySHA256(sumsPath, tarPath, tarName string) error {
