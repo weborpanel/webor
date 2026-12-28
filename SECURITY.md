@@ -15,7 +15,7 @@ on behalf of the unprivileged panel. Treat security reports as high priority.
 Please report vulnerabilities privately. Do **not** open a public GitHub issue
 for security-sensitive findings.
 
-Email: **security@webor.dev**
+Email: **i+webor_sec@rp01.in**
 
 Include:
 

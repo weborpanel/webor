@@ -46,7 +46,7 @@ The GitHub organization is already secured. Names below follow the Webor brand a
 1. Register the domain (installer URL and docs site depend on it). — **done: webor.dev**
 2. Reserve the same name on npm, PyPI, crates.io and GHCR, using placeholder packages. — open
 3. Choose the license. — **done: Apache-2.0**
-4. Add `SECURITY.md` with a private vulnerability reporting route, since the project ships a root helper. — **done** (`security@webor.dev`)
+4. Add `SECURITY.md` with a private vulnerability reporting route, since the project ships a root helper. — **done** (`i+webor_sec@rp01.in`)
 5. Run a trademark search, paying attention to similar-sounding names such as Wowza. — **done** (name locked)
 6. Enable branch protection, required CI and enforced 2FA for the organization. — open (CI workflow exists in-repo; org protection still pending)
 

@@ -79,4 +79,4 @@ Apache License 2.0. See [LICENSE](LICENSE).
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for private vulnerability reporting (`security@webor.dev`).
+See [SECURITY.md](SECURITY.md) for private vulnerability reporting (`i+webor_sec@rp01.in`).
