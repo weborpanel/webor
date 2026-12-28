@@ -1,5 +1,11 @@
 # Webor
 
+[![CI](https://img.shields.io/github/actions/workflow/status/weborpanel/webor/ci.yml?branch=main&label=CI)](https://github.com/weborpanel/webor/actions/workflows/ci.yml)
+[![Stable](https://img.shields.io/github/v/tag/weborpanel/webor?sort=semver&filter=!*beta*&label=stable)](https://github.com/weborpanel/webor/releases)
+[![Go](https://img.shields.io/github/go-mod/go-version/weborpanel/webor)](go.mod)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-webor.dev-2b3fd6)](https://webor.dev/docs/)
+
 Lightweight, non-Docker hosting panel for a VPS owner who wants to run several
 sites and apps: static sites (with build commands), native Node/Go/Rust apps,
 databases, and cache — with automatic SSL, per-site isolation, and cron. A site
