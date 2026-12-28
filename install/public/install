@@ -63,13 +63,24 @@ step() {
   printf '[%d/%d] %s\n' "$STEP_N" "$STEP_TOTAL" "$*" >&2
 }
 
+# Abort a connection that never opens or stops moving instead of hanging
+# forever; some VPS networks black-hole IPv6 to GitHub's asset CDN.
+CURL_NET=(--connect-timeout 15 --speed-limit 1024 --speed-time 30 --retry 1 --retry-delay 2)
+
 download() {
-  local url="$1" dest="$2"
-  if progress_anim; then
-    curl -fL --progress-bar "$url" -o "$dest"
-  else
-    curl -fsSL "$url" -o "$dest"
-  fi
+  local url="$1" dest="$2" ip
+  for ip in "" "-4"; do
+    if progress_anim; then
+      curl -fL "${CURL_NET[@]}" ${ip} --progress-bar "$url" -o "$dest" && return 0
+    else
+      curl -fsSL "${CURL_NET[@]}" ${ip} "$url" -o "$dest" && return 0
+    fi
+    progress_anim && echo >&2
+    [[ -z "$ip" ]] && echo "[webor] download stalled or failed; retrying over IPv4" >&2
+  done
+  echo "[webor] could not download ${url}" >&2
+  echo "[webor] check outbound HTTPS to github.com and release-assets.githubusercontent.com" >&2
+  return 1
 }
 
 # Parse bootstrap-only flags; remaining args go to install.sh.
@@ -185,7 +196,7 @@ elif command -v apt-get >/dev/null 2>&1; then
   apt-get install -y caddy || echo "[webor] WARN: apt install caddy failed — continue; install Caddy manually then re-run"
 else
   echo "[webor] installing Caddy official binary to /usr/bin/caddy"
-  ver="$(curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | grep -oE '"tag_name":[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"v/v/;s/"$//' )"
+  ver="$(curl -fsSL "${CURL_NET[@]}" --max-time 60 https://api.github.com/repos/caddyserver/caddy/releases/latest | grep -oE '"tag_name":[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"v/v/;s/"$//' || true)"
   if [[ -z "$ver" ]]; then
     echo "[webor] WARN: could not resolve Caddy release — install Caddy manually then re-run"
   else
