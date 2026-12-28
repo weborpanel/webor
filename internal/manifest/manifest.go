@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/weborpanel/webor/internal/config"
 )
 
 const Version = 1
@@ -121,8 +123,8 @@ func (f *File) Normalize() error {
 		r.Entry = strings.TrimSpace(r.Entry)
 		r.Root = strings.Trim(strings.TrimSpace(r.Root), "/")
 		r.Static = strings.Trim(strings.TrimSpace(r.Static), "/")
-		if r.Name == "" || !nameRE.MatchString(r.Name) {
-			return fmt.Errorf("routes[%d]: name must match %s", i, nameRE.String())
+		if err := config.ValidateRouteName(r.Name); err != nil {
+			return fmt.Errorf("routes[%d]: %w", i, err)
 		}
 		if r.Path == "" || !pathRE.MatchString(r.Path) {
 			return fmt.Errorf("routes[%d]: path must start with /", i)

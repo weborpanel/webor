@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -266,7 +267,7 @@ func manifestState(cfg *config.Config, name string) manifest.State {
 		if !r.Enabled {
 			continue
 		}
-		st.Routes = append(st.Routes, manifest.StateRoute{Name: r.Name, Path: r.Path, Handler: r.Handler})
+		st.Routes = append(st.Routes, stateRoute(r))
 	}
 	for _, d := range site.Databases {
 		st.Databases = append(st.Databases, d.ID)
@@ -278,6 +279,30 @@ func manifestState(cfg *config.Config, name string) manifest.State {
 		st.Jobs = append(st.Jobs, j.Name)
 	}
 	return manifest.NormalizeState(st)
+}
+
+func stateRoute(r config.SiteRoute) manifest.StateRoute {
+	config.NormalizeRoute(&r)
+	out := manifest.StateRoute{Name: r.Name, Path: r.Path, Handler: r.Handler}
+	switch {
+	case r.Handler == config.RouteHandlerStatic:
+		out.Spa = r.SpaFallback
+	case r.HasNodeRuntime():
+		out.Runtime = "node"
+		out.Node = manifest.NodeMajor(r.Runtime.Version)
+		out.Entry = r.Exec
+	default:
+		out.Runtime = "binary"
+		if !isDefaultBinaryExec(r.Exec) {
+			out.Entry = r.Exec
+		}
+	}
+	return out
+}
+
+func isDefaultBinaryExec(exec string) bool {
+	exec = strings.TrimPrefix(strings.TrimSpace(exec), "./")
+	return exec == "" || exec == sites.DefaultAppBinary
 }
 
 func (s *Server) applyDirect(cfg *config.Config, file *manifest.File, plan *manifest.Plan) []string {
@@ -449,6 +474,15 @@ func (s *Server) upsertManifestRoute(cfg *config.Config, idx int, route manifest
 	if exists {
 		config.NormalizeRoute(&existing)
 		if existing.Handler == want.Handler {
+			merged := mergeManifestRoute(existing, want)
+			if reflect.DeepEqual(merged, existing) {
+				return nil
+			}
+			if merged.Handler == config.RouteHandlerApp && routeOwnsRoot(merged) && !routeOwnsRoot(existing) {
+				cfg.Sites[idx].Routes = dropStaticRoot(cfg.Sites[idx].Routes, merged.Name)
+				_, existingIdx, _ = cfg.Sites[idx].FindRoute(route.Name)
+			}
+			cfg.Sites[idx].Routes[existingIdx] = merged
 			return nil
 		}
 	}
@@ -473,6 +507,28 @@ func (s *Server) upsertManifestRoute(cfg *config.Config, idx int, route manifest
 	}
 	cfg.Sites[idx].Routes = append(cfg.Sites[idx].Routes, want)
 	return nil
+}
+
+// mergeManifestRoute applies the fields webor.yaml owns onto an existing route
+// of the same handler. Port, Dir, Persist, and other panel-set fields stay;
+// Dir must not move or static files would be served from a different tree.
+func mergeManifestRoute(existing, want config.SiteRoute) config.SiteRoute {
+	out := existing
+	out.Path = want.Path
+	out.SpaFallback = want.SpaFallback
+	if want.Runtime != nil || !isDefaultBinaryExec(want.Exec) || !isDefaultBinaryExec(existing.Exec) {
+		out.Exec = want.Exec
+	}
+	if want.Runtime == nil {
+		out.Runtime = nil
+	} else {
+		rt := *want.Runtime
+		if existing.Runtime != nil {
+			rt.Command = existing.Runtime.Command
+		}
+		out.Runtime = &rt
+	}
+	return out
 }
 
 func routeOwnsRoot(route config.SiteRoute) bool {
@@ -520,7 +576,7 @@ func routeFromManifest(route manifest.Route) config.SiteRoute {
 	return config.SiteRoute{
 		Name: route.Name, Enabled: true, Handler: config.RouteHandlerApp,
 		Path: route.Path, Exec: route.Entry, WebSocket: true,
-		Runtime: &config.SiteRuntime{Kind: "node", Version: nodeMajor(route.Node)},
+		Runtime: &config.SiteRuntime{Kind: "node", Version: manifest.NodeMajor(route.Node)},
 	}
 }
 
@@ -531,7 +587,7 @@ func cronFromManifest(c manifest.Cron) config.CronJob {
 		return job
 	}
 	job.Exec += c.Entry
-	job.Runtime = &config.SiteRuntime{Kind: "node", Version: nodeMajor(c.Node)}
+	job.Runtime = &config.SiteRuntime{Kind: "node", Version: manifest.NodeMajor(c.Node)}
 	return job
 }
 
@@ -542,7 +598,7 @@ func jobFromManifest(j manifest.Job) config.Job {
 		return job
 	}
 	job.Exec += j.Entry
-	job.Runtime = &config.SiteRuntime{Kind: "node", Version: nodeMajor(j.Node)}
+	job.Runtime = &config.SiteRuntime{Kind: "node", Version: manifest.NodeMajor(j.Node)}
 	return job
 }
 
@@ -630,13 +686,6 @@ func (s *Server) applyServerDatabase(cfg *config.Config, idx int, domain string,
 	cfg.Sites[idx].Databases = append(cfg.Sites[idx].Databases, config.SiteDatabase{ID: id, Engine: engine})
 	s.rebuildDBAdminer()
 	return nil
-}
-
-func nodeMajor(v string) string {
-	if i := strings.IndexByte(v, '.'); i > 0 {
-		return v[:i]
-	}
-	return v
 }
 
 func siteRoute(site config.Site, name string) (config.SiteRoute, bool) {

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -115,7 +114,7 @@ func (s *Server) handleDeployBinary(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	res, err := s.ops().DeployAppBinary(ctx, name, staged)
+	res, err := s.deployAppBinary(ctx, name, staged)
 	if err != nil {
 		s.writeErr(w, 400, err.Error())
 		return
@@ -219,20 +218,40 @@ func (s *Server) handleDeployAppZip(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) deployAppZip(domain, zipPath string) (*helper.DeployAppZipResult, error) {
+// IPC deadlines sit above the helper's own operation timeouts so the helper
+// reports its error instead of the panel dropping the connection first.
+const (
+	deployBinaryIPCTimeout = 120 * time.Second
+	deployZipIPCTimeout    = 120 * time.Second
+)
+
+func (s *Server) deployAppBinary(ctx context.Context, domain, binaryPath string) (*helper.DeployAppBinaryResult, error) {
 	if s.HelperSocket != "" {
-		raw, _ := json.Marshal(ipc.DeployAppZipArgs{Domain: domain, ZipPath: zipPath})
-		resp, err := ipc.Call(s.HelperSocket, ipc.Request{
-			ID: "panel", Operation: ipc.OpDeployAppZip, Args: raw,
-		})
+		var res helper.DeployAppBinaryResult
+		err := s.helperJSON(ipc.OpDeployAppBinary, ipc.DeployAppBinaryArgs{Domain: domain, BinaryPath: binaryPath}, &res, deployBinaryIPCTimeout)
 		if err != nil {
 			return nil, err
 		}
-		if !resp.OK {
-			return nil, fmt.Errorf("%s", resp.Error)
+		return &res, nil
+	}
+	return s.ops().DeployAppBinary(ctx, domain, binaryPath)
+}
+
+func (s *Server) deployAppGit(ctx context.Context, args ipc.DeployAppGitArgs, timeout time.Duration) (*helper.DeployAppBinaryResult, error) {
+	if s.HelperSocket != "" {
+		var res helper.DeployAppBinaryResult
+		if err := s.helperJSON(ipc.OpDeployAppGit, args, &res, timeout+30*time.Second); err != nil {
+			return nil, err
 		}
+		return &res, nil
+	}
+	return s.ops().DeployAppGit(ctx, args.Domain, args.GitURL, args.GitRef, args.BuildCommand, args.Artifact, args.MemoryMax, args.CPUQuota, args.TimeoutSec)
+}
+
+func (s *Server) deployAppZip(domain, zipPath string) (*helper.DeployAppZipResult, error) {
+	if s.HelperSocket != "" {
 		var res helper.DeployAppZipResult
-		if err := json.Unmarshal([]byte(resp.Message), &res); err != nil {
+		if err := s.helperJSON(ipc.OpDeployAppZip, ipc.DeployAppZipArgs{Domain: domain, ZipPath: zipPath}, &res, deployZipIPCTimeout); err != nil {
 			return nil, err
 		}
 		return &res, nil
@@ -295,8 +314,10 @@ func (s *Server) handleDeployGit(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(mem) == "" {
 		mem = site.Limits.MemoryMax
 	}
-	cpu := site.Limits.CPUQuota
-	res, err := s.ops().DeployAppGit(ctx, name, body.GitURL, body.GitRef, body.BuildCommand, body.Artifact, mem, cpu, body.TimeoutSec)
+	res, err := s.deployAppGit(ctx, ipc.DeployAppGitArgs{
+		Domain: name, GitURL: body.GitURL, GitRef: body.GitRef, BuildCommand: body.BuildCommand,
+		Artifact: body.Artifact, MemoryMax: mem, CPUQuota: site.Limits.CPUQuota, TimeoutSec: body.TimeoutSec,
+	}, timeout)
 	if err != nil {
 		s.writeErr(w, 400, err.Error())
 		return

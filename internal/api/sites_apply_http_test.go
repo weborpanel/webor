@@ -284,6 +284,105 @@ jobs:
 	}
 }
 
+func applyActionKinds(out map[string]any) []string {
+	var kinds []string
+	actions, _ := out["actions"].([]any)
+	for _, a := range actions {
+		if m, ok := a.(map[string]any); ok {
+			kind, _ := m["kind"].(string)
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
+}
+
+func TestApplyNodeRouteEditKeepsPanelFields(t *testing.T) {
+	ts, _, sess, cfgPath := newApplyServer(t)
+	defer ts.Close()
+	base := `
+version: 1
+site: example.com
+routes:
+  - name: api
+    path: /api
+    runtime: node
+    node: "22"
+    entry: server.js
+`
+	if status, out := postApply(t, ts, sess, base, nil); status != 200 || out["code"] != float64(0) {
+		t.Fatalf("first apply: %d %+v", status, out)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, idx, _ := cfg.FindSite("example.com")
+	route, ri, ok := site.FindRoute("api")
+	if !ok || route.Port == 0 {
+		t.Fatalf("api route: %+v", route)
+	}
+	port := route.Port
+	cfg.Sites[idx].Routes[ri].Persist = []string{"data"}
+	cfg.Sites[idx].Routes[ri].StripPrefix = true
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	edited := strings.NewReplacer(`"22"`, `"24"`, "path: /api", "path: /v1", "server.js", "dist/main.js").Replace(base)
+	status, dry := postApply(t, ts, sess, edited, map[string]any{"dry_run": true})
+	if kinds := applyActionKinds(dry); status != 200 || len(kinds) != 1 || kinds[0] != "update_route" {
+		t.Fatalf("dry run: %d %+v", status, dry)
+	}
+	if status, out := postApply(t, ts, sess, edited, nil); status != 200 || out["code"] != float64(0) {
+		t.Fatalf("edit apply: %d %+v", status, out)
+	}
+	cfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, _, _ = cfg.FindSite("example.com")
+	route, _, _ = site.FindRoute("api")
+	if route.Path != "/v1" || route.Exec != "dist/main.js" || route.Runtime == nil || route.Runtime.Version != "24" {
+		t.Fatalf("route not updated: %+v", route)
+	}
+	if route.Port != port || !route.StripPrefix || len(route.Persist) != 1 || route.Persist[0] != "data" {
+		t.Fatalf("panel fields lost: %+v", route)
+	}
+	status, again := postApply(t, ts, sess, edited, map[string]any{"dry_run": true})
+	if kinds := applyActionKinds(again); status != 200 || len(kinds) != 0 {
+		t.Fatalf("second plan: %d %+v", status, again)
+	}
+}
+
+func TestApplyStaticRouteEditKeepsDir(t *testing.T) {
+	ts, _, sess, cfgPath := newApplyServer(t)
+	defer ts.Close()
+	base := `
+version: 1
+site: example.com
+routes:
+  - name: docs
+    path: /docs
+    static: dist
+`
+	if status, out := postApply(t, ts, sess, base, nil); status != 200 || out["code"] != float64(0) {
+		t.Fatalf("first apply: %d %+v", status, out)
+	}
+	edited := strings.Replace(base, "path: /docs", "path: /help\n    spa: true", 1)
+	if status, out := postApply(t, ts, sess, edited, nil); status != 200 || out["code"] != float64(0) {
+		t.Fatalf("edit apply: %d %+v", status, out)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, _, _ := cfg.FindSite("example.com")
+	route, _, _ := site.FindRoute("docs")
+	if route.Path != "/help" || !route.SpaFallback || route.Dir != "docs" {
+		t.Fatalf("static route: %+v", route)
+	}
+}
+
 func TestApplyPostgresIsPrivileged(t *testing.T) {
 	ts, _, sess, _ := newApplyServer(t)
 	defer ts.Close()

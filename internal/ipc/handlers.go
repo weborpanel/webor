@@ -325,17 +325,14 @@ func makeDeployAppBinary(ops *helper.Ops) HandlerFunc {
 		if err := ValidateDeployAppBinaryArgs(args); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		res, err := ops.DeployAppBinary(ctx, args.Domain, args.BinaryPath)
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		return Response{
-			ID:      req.ID,
-			OK:      true,
-			Message: fmt.Sprintf("deployed release %s → %s", res.ReleaseID, res.Binary),
-		}
+		raw, _ := json.Marshal(res)
+		return Response{ID: req.ID, OK: true, Message: string(raw)}
 	}
 }
 
@@ -378,11 +375,8 @@ func makeDeployAppGit(ops *helper.Ops) HandlerFunc {
 		if err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
-		return Response{
-			ID:      req.ID,
-			OK:      true,
-			Message: fmt.Sprintf("git deploy release %s → %s", res.ReleaseID, res.Binary),
-		}
+		raw, _ := json.Marshal(res)
+		return Response{ID: req.ID, OK: true, Message: string(raw)}
 	}
 }
 

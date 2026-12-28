@@ -2,16 +2,21 @@ package api_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/weborpanel/webor/internal/api"
 	"github.com/weborpanel/webor/internal/auth"
 	"github.com/weborpanel/webor/internal/config"
+	"github.com/weborpanel/webor/internal/helper"
+	"github.com/weborpanel/webor/internal/ipc"
 )
 
 func setupDeployAPI(t *testing.T) (*api.Server, *http.ServeMux, string) {
@@ -121,6 +126,83 @@ func TestDeployBinaryMissingFile(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != 400 {
 		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// fakeHelper serves one canned JSON result per request and records the ops.
+func fakeHelper(t *testing.T, result any) (string, <-chan ipc.Request) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "wh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "h.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	reqs := make(chan ipc.Request, 4)
+	msg, _ := json.Marshal(result)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var req ipc.Request
+			_ = json.NewDecoder(conn).Decode(&req)
+			reqs <- req
+			_ = json.NewEncoder(conn).Encode(ipc.Response{ID: req.ID, OK: true, Message: string(msg)})
+			_ = conn.Close()
+		}
+	}()
+	return sock, reqs
+}
+
+func TestDeployBinaryUsesHelperIPC(t *testing.T) {
+	srv, mux, sess := setupDeployAPI(t)
+	sock, reqs := fakeHelper(t, helper.DeployAppBinaryResult{ReleaseID: "r1", Binary: "/srv/sites/app.example.com/releases/r1/server"})
+	srv.HelperSocket = sock
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, _ := w.CreateFormFile("file", "server")
+	_, _ = part.Write([]byte("fakego"))
+	_ = w.Close()
+	req := httptest.NewRequest("POST", "/api/sites/app.example.com/deploy", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: sess})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"release_id":"r1"`) {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+	got := <-reqs
+	var args ipc.DeployAppBinaryArgs
+	_ = json.Unmarshal(got.Args, &args)
+	if got.Operation != ipc.OpDeployAppBinary || args.Domain != "app.example.com" || args.BinaryPath != filepath.Join(srv.UploadsDir, "app.example.com", "server") {
+		t.Fatalf("helper request: %s %+v", got.Operation, args)
+	}
+}
+
+func TestDeployGitUsesHelperIPC(t *testing.T) {
+	srv, mux, sess := setupDeployAPI(t)
+	sock, reqs := fakeHelper(t, helper.DeployAppBinaryResult{ReleaseID: "r2", Binary: "/srv/sites/app.example.com/releases/r2/server"})
+	srv.HelperSocket = sock
+	body := `{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"}`
+	req := httptest.NewRequest("POST", "/api/sites/app.example.com/deploy/git", bytes.NewBufferString(body))
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: sess})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"release_id":"r2"`) {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+	got := <-reqs
+	var args ipc.DeployAppGitArgs
+	_ = json.Unmarshal(got.Args, &args)
+	if got.Operation != ipc.OpDeployAppGit || args.Domain != "app.example.com" || args.GitURL != "https://example.com/app.git" || args.GitRef != "main" || args.BuildCommand != "make" {
+		t.Fatalf("helper request: %s %+v", got.Operation, args)
 	}
 }
 

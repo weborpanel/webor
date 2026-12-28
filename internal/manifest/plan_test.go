@@ -1,6 +1,7 @@
 package manifest_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/weborpanel/webor/internal/manifest"
@@ -45,8 +46,8 @@ func TestHashStableAndSecondApplyEmpty(t *testing.T) {
 	done := manifest.State{
 		Exists: true,
 		Routes: []manifest.StateRoute{
-			{Name: "api", Path: "/api", Handler: "app"},
-			{Name: "web", Path: "/", Handler: "static"},
+			{Name: "api", Path: "/api", Handler: "app", Runtime: "node", Node: "22", Entry: "server.js"},
+			{Name: "web", Path: "/", Handler: "static", Spa: true},
 		},
 		Databases: []string{"main"},
 	}
@@ -170,6 +171,65 @@ routes:
 	}
 	if len(plan.Actions) != 1 || plan.Actions[0].Kind != "replace_route" || !plan.Actions[0].Direct {
 		t.Fatalf("actions: %+v", plan.Actions)
+	}
+}
+
+func TestUpdateRouteOnFieldChange(t *testing.T) {
+	f, err := manifest.Parse([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := manifest.StateRoute{Name: "api", Path: "/api", Handler: "app", Runtime: "node", Node: "22", Entry: "server.js"}
+	web := manifest.StateRoute{Name: "web", Path: "/", Handler: "static", Spa: true}
+	cases := map[string]func(api, web *manifest.StateRoute){
+		"path":    func(a, _ *manifest.StateRoute) { a.Path = "/v1" },
+		"spa":     func(_, w *manifest.StateRoute) { w.Spa = false },
+		"node":    func(a, _ *manifest.StateRoute) { a.Node = "20" },
+		"entry":   func(a, _ *manifest.StateRoute) { a.Entry = "old.js" },
+		"runtime": func(a, _ *manifest.StateRoute) { a.Runtime, a.Node, a.Entry = "binary", "", "" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			a, w := api, web
+			mutate(&a, &w)
+			plan, err := manifest.Build(f, manifest.State{
+				Exists:    true,
+				Routes:    []manifest.StateRoute{a, w},
+				Databases: []string{"main"},
+			}, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Actions) != 1 || plan.Actions[0].Kind != "update_route" || !plan.Actions[0].Direct || plan.Privileged {
+				t.Fatalf("actions: %+v", plan.Actions)
+			}
+			if !strings.Contains(plan.Actions[0].Summary, name) {
+				t.Fatalf("summary %q does not mention %s", plan.Actions[0].Summary, name)
+			}
+		})
+	}
+}
+
+func TestBinaryRouteIgnoresBuildEntry(t *testing.T) {
+	f, err := manifest.Parse([]byte("version: 1\nsite: example.com\nroutes:\n  - name: web\n    path: /\n    runtime: binary\n    entry: ./cmd/api\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := manifest.Build(f, manifest.State{
+		Exists: true,
+		Routes: []manifest.StateRoute{{Name: "web", Path: "/", Handler: "app", Runtime: "binary"}},
+	}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Actions) != 0 {
+		t.Fatalf("actions: %+v", plan.Actions)
+	}
+}
+
+func TestRouteNameMatchesConfig(t *testing.T) {
+	if _, err := manifest.Parse([]byte("version: 1\nsite: example.com\nroutes:\n  - name: 2fa\n    path: /2fa\n    static: dist\n")); err != nil {
+		t.Fatalf("digit-leading route name rejected: %v", err)
 	}
 }
 

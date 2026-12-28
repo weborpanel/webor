@@ -21,11 +21,17 @@ type State struct {
 	Jobs      []string     `json:"jobs"`
 }
 
-// StateRoute is one existing serving path.
+// StateRoute is one existing serving path. Spa applies to static routes;
+// Runtime, Node (major), and Entry apply to app routes. Entry is empty for
+// binary routes that run the default release binary.
 type StateRoute struct {
 	Name    string `json:"name"`
 	Path    string `json:"path"`
 	Handler string `json:"handler"`
+	Spa     bool   `json:"spa,omitempty"`
+	Runtime string `json:"runtime,omitempty"`
+	Node    string `json:"node,omitempty"`
+	Entry   string `json:"entry,omitempty"`
 }
 
 // Action is one change the apply will make.
@@ -105,6 +111,68 @@ func routeKind(r Route) string {
 	return "node"
 }
 
+// NodeMajor returns the major part of a Node version ("22.14.0" -> "22").
+func NodeMajor(v string) string {
+	if i := strings.IndexByte(v, '.'); i > 0 {
+		return v[:i]
+	}
+	return v
+}
+
+func routeSpec(r Route) StateRoute {
+	path := r.Path
+	if len(path) > 1 {
+		path = strings.TrimRight(path, "/")
+	}
+	s := StateRoute{Name: r.Name, Path: path, Handler: routeHandler(r)}
+	switch routeKind(r) {
+	case "static":
+		s.Spa = r.Spa
+	case "binary":
+		s.Runtime = "binary"
+	default:
+		s.Runtime = "node"
+		s.Node = NodeMajor(r.Node)
+		s.Entry = r.Entry
+	}
+	return s
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(default)"
+	}
+	return s
+}
+
+// routeChanges lists field changes between two routes with the same handler.
+func routeChanges(have, want StateRoute) []string {
+	var out []string
+	if have.Path != want.Path {
+		out = append(out, "path "+orNone(have.Path)+" -> "+want.Path)
+	}
+	if have.Spa != want.Spa {
+		out = append(out, "spa "+onOff(have.Spa)+" -> "+onOff(want.Spa))
+	}
+	if have.Runtime != want.Runtime {
+		out = append(out, "runtime "+orNone(have.Runtime)+" -> "+want.Runtime)
+	}
+	if have.Node != want.Node {
+		out = append(out, "node "+orNone(have.Node)+" -> "+orNone(want.Node))
+	}
+	if have.Entry != want.Entry {
+		out = append(out, "entry "+orNone(have.Entry)+" -> "+orNone(want.Entry))
+	}
+	return out
+}
+
 // ShortHash is the first 12 hex chars shown to the operator.
 func ShortHash(full string) string {
 	if len(full) > 12 {
@@ -136,6 +204,12 @@ func Build(f *File, st State, presentSecrets []string, prune bool) (*Plan, error
 		wantHandler := routeHandler(r)
 		if have, ok := haveRoute[r.Name]; ok {
 			if strings.EqualFold(have.Handler, wantHandler) {
+				if diffs := routeChanges(have, routeSpec(r)); len(diffs) > 0 {
+					p.Actions = append(p.Actions, Action{
+						Kind: "update_route", Summary: "update path " + r.Name + ": " + strings.Join(diffs, ", "),
+						Target: r.Name, Direct: true,
+					})
+				}
 				continue
 			}
 			p.Actions = append(p.Actions, Action{
