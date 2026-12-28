@@ -2,15 +2,15 @@
 
 Lightweight, non-Docker hosting panel for a VPS owner who wants to run several
 sites and apps: static sites (with build commands), native Node/Go/Rust apps,
-and optional rootless containers — with automatic SSL, per-site isolation, and
-cron.
+databases, and cache — with automatic SSL, per-site isolation, and cron. A site
+app can open customer hostnames itself over the site-manage socket.
 
 The panel being down must never mean the sites are down. Caddy and site units
 run independently of the panel process.
 
-**Status:** Public beta. Install via `https://webor.dev/install` (defaults to the
-beta channel). Milestone 0–5 lab-complete; Milestone 6 release gate done.
-Podman containers deferred. Not a stable 1.0.
+**Status:** Install via `https://webor.dev/install` (defaults to the **stable**
+channel; `--channel beta` for prereleases). Milestone 0–5 lab-complete;
+Milestone 6 release gate done. Podman containers deferred. Not a 1.0.
 
 ## Binaries
 
@@ -18,7 +18,8 @@ Podman containers deferred. Not a stable 1.0.
 | ------ | ---- |
 | `webor` | Panel daemon (API + embedded UI) |
 | `webor-helper` | Root helper (typed IPC allowlist) |
-| `wbr` | Admin CLI (approvals, recovery, diagnostics) |
+| `wbr` | Admin CLI on the VPS (approvals, updates, recovery, diagnostics) |
+| `weborc` | Laptop client (`login`, `validate`, `secrets`, `apply` for `webor.yaml`) |
 
 ## Paths (production)
 
@@ -31,12 +32,13 @@ Podman containers deferred. Not a stable 1.0.
 ## Repository layout
 
 ```
-cmd/           webor, webor-helper, wbr
-internal/      config, reconcile, providers, build, dnscheck, auth, audit, ipc, ui
+cmd/           webor, webor-helper, wbr, weborc (spike-* are lab prototypes)
+internal/      config, manifest, reconcile, providers, sitemanage, secretfiles, api, ipc, ui, …
 web/           SvelteKit frontend (static export; embedded via make web)
-install/       install.sh, install.yaml.example, systemd unit templates
+install/       install.sh, public bootstrap, weborc installer, systemd unit templates
 brand/         logo SVGs and color tokens
-docs/          development plan and spike decisions
+skills/        webor-setup agent skill (published at webor.dev/skills/)
+docs/          operator docs, llms.txt + webor.schema.json, plan, spike decisions
 test/          isolation and e2e tests (later)
 ```
 
@@ -54,8 +56,9 @@ sudo ./install/install.sh --yes --bin-dir ./bin
 ```
 
 Operator docs: [docs/install.md](docs/install.md), [docs/dns-https.md](docs/dns-https.md),
-[docs/config-reference.md](docs/config-reference.md), [docs/troubleshooting.md](docs/troubleshooting.md),
-[docs/threat-model.md](docs/threat-model.md). Index: [docs/README.md](docs/README.md).
+[docs/config-reference.md](docs/config-reference.md), [docs/site-manage.md](docs/site-manage.md),
+[docs/troubleshooting.md](docs/troubleshooting.md), [docs/threat-model.md](docs/threat-model.md).
+Index: [docs/README.md](docs/README.md). Public docs: [webor.dev/docs](https://webor.dev/docs/).
 
 Dev: [docs/plan.md](docs/plan.md), [docs/dev/virtualbox-debian13.md](docs/dev/virtualbox-debian13.md),
 [docs/dev/lab-ssh-testing.md](docs/dev/lab-ssh-testing.md).
