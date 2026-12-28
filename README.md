@@ -5,6 +5,7 @@
 [![Go](https://img.shields.io/github/go-mod/go-version/weborpanel/webor)](go.mod)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-webor.dev-2b3fd6)](https://webor.dev/docs/)
+[![Discussions](https://img.shields.io/badge/discussions-join-2b3fd6?logo=github)](https://github.com/weborpanel/webor/discussions)
 
 Lightweight, non-Docker hosting panel for a VPS owner who wants to run several
 sites and apps: static sites (with build commands), native Node/Go/Rust apps,
@@ -68,6 +69,13 @@ Index: [docs/README.md](docs/README.md). Public docs: [webor.dev/docs](https://w
 
 Dev: [docs/plan.md](docs/plan.md), [docs/dev/virtualbox-debian13.md](docs/dev/virtualbox-debian13.md),
 [docs/dev/lab-ssh-testing.md](docs/dev/lab-ssh-testing.md).
+
+## Community
+
+If Webor is useful to you, please star this repo. It helps other developers
+find it. Questions, ideas, and show-and-tell go in
+[GitHub Discussions](https://github.com/weborpanel/webor/discussions). Bugs go in
+[Issues](https://github.com/weborpanel/webor/issues).
 
 ## Contributing
 

@@ -25,6 +25,11 @@ Production-shaped local install from a checkout:
 sudo ./install/install.sh --yes --skip-ptr --bin-dir ./bin
 ```
 
+## Questions and ideas
+
+Start a thread in [GitHub Discussions](https://github.com/weborpanel/webor/discussions)
+before opening a large PR, so we can agree on the approach first.
+
 ## Pull requests
 
 - Prefer small PRs with a clear problem statement.
