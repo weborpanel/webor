@@ -62,14 +62,49 @@ func TestValidateBackupExportArgs(t *testing.T) {
 		SnapshotID: "abcdef1234567890",
 		All:        true,
 	})
+	if err == nil {
+		t.Fatal("expected password required")
+	}
+	err = ipc.ValidateBackupExportArgs(ipc.BackupExportArgs{
+		SnapshotID: "abcdef1234567890",
+		All:        true,
+		Password:   "long-enough",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = ipc.ValidateBackupExportArgs(ipc.BackupExportArgs{
 		SnapshotID: "abcdef1234567890",
 		Sites:      []string{"example.com"},
+		Password:   "long-enough",
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestValidateBackupImportArgs(t *testing.T) {
+	token := "0123456789abcdef0123456789abcdef"
+	if err := ipc.ValidateBackupImportOpenArgs(ipc.BackupImportOpenArgs{Token: "../x", Password: "pw"}); err == nil {
+		t.Fatal("expected invalid token")
+	}
+	if err := ipc.ValidateBackupImportOpenArgs(ipc.BackupImportOpenArgs{Token: token}); err == nil {
+		t.Fatal("expected password required")
+	}
+	if err := ipc.ValidateBackupImportRestoreArgs(ipc.BackupImportRestoreArgs{Token: token, Sites: []string{"example.com"}}); err == nil {
+		t.Fatal("expected approval required")
+	}
+	if err := ipc.ValidateBackupImportRestoreArgs(ipc.BackupImportRestoreArgs{
+		Token: token, Sites: []string{"bad domain"}, ApprovalID: "ap",
+	}); err == nil {
+		t.Fatal("expected invalid site")
+	}
+	if err := ipc.ValidateBackupImportRestoreArgs(ipc.BackupImportRestoreArgs{
+		Token: token, Sites: []string{"example.com"}, ApprovalID: "ap",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipc.ValidateBackupExportFileArgs(ipc.BackupExportFileArgs{Password: "short"}); err == nil {
+		t.Fatal("expected short password rejected")
 	}
 }

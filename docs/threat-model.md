@@ -13,6 +13,7 @@ Date: 2026-11-24. Scope: public beta of the native VPS panel (`webor`, `webor-he
 | Caddy TLS material and routes | Traffic interception or site spoofing |
 | Hash-chained audit log | Detection of privileged misuse |
 | Backup repository (restic + S3) | Full host restore / exfiltration if password leaks |
+| Backup files (`.tar.gz.age`, age scrypt) | Same contents as a snapshot (sites, DB dumps, `panel.env`); safe at rest only with a strong file password |
 
 ## Trust boundaries
 
@@ -68,6 +69,8 @@ Date: 2026-11-24. Scope: public beta of the native VPS panel (`webor`, `webor-he
 | Site user breakout | Contained by user + unit sandbox | Kernel / container-escape class bugs; Podman path not in beta |
 | Delete site + data without console | Blocked pending `wbr approve` | Social engineering of the operator at the console |
 | Restore backup / forget snapshots | Approval required | Stolen restic password + S3 access restores elsewhere |
+| Download backup file / snapshot | Routine for a signed-in admin; always encrypted to a user-chosen password (min 8 chars), never stored | Stolen session can download everything; offline guessing against weak file passwords |
+| Restore from uploaded backup file | Helper decrypts into root-owned staging (paths confined, symlinks created last); restore needs `wbr approve` bound to token + sites | Approving a file from an untrusted source imports its SQL dumps as the DB superuser |
 | Self-update (`ApplyUpdate` / replace `/usr/local/bin/webor*`) | UI only requests approval; root `wbr update` / helper consume applies | Compromised panel cannot replace binaries without console approve |
 | Install Postgres via helper | Approval required | After approve, packaging trust is distro + network |
 | Change site memory/CPU/disk | Routine (no approval) — intentional for Settings UX | Compromised panel can OOM-kill site builds/units within presets |

@@ -217,6 +217,7 @@ func makeBackupExport(ops *helper.Ops) HandlerFunc {
 			IncludePanel: args.IncludePanel,
 			All:          args.All,
 			ConfigPath:   backupCfgPath(args.ConfigPath),
+			Password:     args.Password,
 			OwnerUID:     uid,
 			OwnerGID:     gid,
 		})
@@ -225,6 +226,106 @@ func makeBackupExport(ops *helper.Ops) HandlerFunc {
 		}
 		raw, _ := json.Marshal(res)
 		return Response{ID: req.ID, OK: true, Message: string(raw)}
+	}
+}
+
+func makeBackupExportFile(ops *helper.Ops) HandlerFunc {
+	return func(req Request, peer PeerCred) Response {
+		var args BackupExportFileArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateBackupExportFileArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		uid, gid := backupExportOwner(peer)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		res, err := ops.BackupExportFile(ctx, helper.BackupFileArgs{
+			ConfigPath: backupCfgPath(args.ConfigPath),
+			Password:   args.Password,
+			OwnerUID:   uid,
+			OwnerGID:   gid,
+		})
+		if err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		raw, _ := json.Marshal(res)
+		return Response{ID: req.ID, OK: true, Message: string(raw)}
+	}
+}
+
+func makeBackupImportOpen(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args BackupImportOpenArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateBackupImportOpenArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		res, err := ops.BackupImportOpen(args.Token, args.Password)
+		if err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		raw, _ := json.Marshal(res)
+		return Response{ID: req.ID, OK: true, Message: string(raw)}
+	}
+}
+
+func makeBackupImportRestore(ops *helper.Ops, store *auth.Store, log *audit.Logger) HandlerFunc {
+	return func(req Request, cred PeerCred) Response {
+		var args BackupImportRestoreArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if err := ValidateBackupImportRestoreArgs(args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		if store == nil {
+			return Response{ID: req.ID, OK: false, Error: "approvals not configured"}
+		}
+		bound := map[string]any{
+			"token":         args.Token,
+			"sites":         args.Sites,
+			"include_panel": args.IncludePanel,
+		}
+		actor := "uid=" + strconv.Itoa(int(cred.UID))
+		if err := store.Consume(args.ApprovalID, OpBackupImportRestore, bound); err != nil {
+			_ = log.Append(actor, OpBackupImportRestore, bound, "approval: "+err.Error())
+			return Response{ID: req.ID, OK: false, Error: "approval: " + err.Error()}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+		defer cancel()
+		err := ops.BackupImportRestore(ctx, helper.BackupImportRestoreArgs{
+			Token:        args.Token,
+			Sites:        args.Sites,
+			IncludePanel: args.IncludePanel,
+			ConfigPath:   backupCfgPath(args.ConfigPath),
+			StateDir:     args.StateDir,
+		})
+		if err != nil {
+			_ = log.Append(actor, OpBackupImportRestore, bound, err.Error())
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		_ = log.Append(actor, OpBackupImportRestore, bound, "ok")
+		return Response{ID: req.ID, OK: true, Message: "restore ok"}
+	}
+}
+
+func makeBackupImportDiscard(ops *helper.Ops) HandlerFunc {
+	return func(req Request, _ PeerCred) Response {
+		var args BackupImportDiscardArgs
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid args: " + err.Error()}
+		}
+		if !backupTokenRE.MatchString(args.Token) {
+			return Response{ID: req.ID, OK: false, Error: "invalid token"}
+		}
+		if err := ops.BackupImportDiscard(args.Token); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		return Response{ID: req.ID, OK: true, Message: "discarded"}
 	}
 }
 

@@ -223,17 +223,8 @@ func (o *Ops) BackupRun(ctx context.Context, cfgPath string) (*BackupRunResult, 
 	defer os.RemoveAll(staging)
 
 	host, _ := os.Hostname()
-	man := backup.BuildManifest(cfg, host, version.Version)
-	if err := backup.WriteManifest(staging, man); err != nil {
-		return nil, err
-	}
-	if err := stagePanel(staging, cfgPath); err != nil {
-		return nil, err
-	}
-	if err := stageSites(staging, cfg); err != nil {
-		return nil, err
-	}
-	if err := stageDumps(ctx, staging, cfg); err != nil {
+	man, err := stageFullBackup(ctx, staging, cfgPath, cfg, host)
+	if err != nil {
 		return nil, err
 	}
 
@@ -245,6 +236,25 @@ func (o *Ops) BackupRun(ctx context.Context, cfgPath string) (*BackupRunResult, 
 	_ = client.ForgetPrune(ctx, cfg.Backup.Retention.KeepDaily, cfg.Backup.Retention.KeepWeekly)
 
 	return &BackupRunResult{SnapshotID: snapID, Sites: len(cfg.Sites)}, nil
+}
+
+// stageFullBackup writes the manifest, panel state, site trees and database
+// dumps into staging: the layout shared by restic snapshots and backup files.
+func stageFullBackup(ctx context.Context, staging, cfgPath string, cfg *config.Config, host string) (backup.Manifest, error) {
+	man := backup.BuildManifest(cfg, host, version.Version)
+	if err := backup.WriteManifest(staging, man); err != nil {
+		return man, err
+	}
+	if err := stagePanel(staging, cfgPath); err != nil {
+		return man, err
+	}
+	if err := stageSites(staging, cfg); err != nil {
+		return man, err
+	}
+	if err := stageDumps(ctx, staging, cfg); err != nil {
+		return man, err
+	}
+	return man, nil
 }
 
 // BackupList returns restic snapshots. Site names come from site=* tags when
@@ -377,6 +387,21 @@ func (o *Ops) BackupRestore(ctx context.Context, args BackupRestoreArgs) error {
 		// Still try staging itself
 		snapRoot = staging
 	}
+	args.ConfigPath = cfgPath
+	return o.restoreFromTree(ctx, snapRoot, args)
+}
+
+// restoreFromTree applies the selected sites (and optionally panel state) from
+// an unpacked backup tree: a restic restore or an opened backup file.
+func (o *Ops) restoreFromTree(ctx context.Context, snapRoot string, args BackupRestoreArgs) error {
+	cfgPath := args.ConfigPath
+	cfg, err := config.Load(cfgPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if cfg == nil {
+		cfg = &config.Config{Version: 1}
+	}
 
 	restoredCfgPath := filepath.Join(snapRoot, "etc", "webor", "config.yaml")
 	var snapCfg *config.Config
@@ -431,7 +456,7 @@ func (o *Ops) BackupRestore(ctx context.Context, args BackupRestoreArgs) error {
 						stateDir = config.DefaultStateDir
 					}
 					if _, err := o.EnsureSiteDatabase(name, engine, id, stateDir); err != nil {
-						return fmt.Errorf("ensure db %s: %w", id, err)
+						return fmt.Errorf("ensure %s database %s: %w (install %s from the Databases page, then retry)", engine, id, err, engine)
 					}
 					if dump != "" {
 						if err := importDump(engine, id, dump); err != nil {
@@ -558,7 +583,9 @@ func stagePanel(staging, cfgPath string) error {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if name == "backup-staging" || name == "restore-staging" || name == "uploads" {
+		// runtimes holds cached Node downloads; restore fetches them again.
+		if name == "backup-staging" || name == "restore-staging" || name == "uploads" ||
+			name == "backup-exports" || name == "backup-imports" || name == "runtimes" {
 			continue
 		}
 		src := filepath.Join(stateSrc, name)

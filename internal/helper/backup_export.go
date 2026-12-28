@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"filippo.io/age"
 
 	"github.com/weborpanel/webor/internal/backup"
 	"github.com/weborpanel/webor/internal/config"
@@ -33,6 +36,8 @@ type BackupExportArgs struct {
 	IncludePanel bool
 	All          bool
 	ConfigPath   string
+	// Password encrypts the archive (age scrypt); it is never stored.
+	Password string
 	// OwnerUID and OwnerGID receive the archive (and its directory) so the panel user can read it.
 	// Zero means leave ownership and share the file with the webor group.
 	OwnerUID int
@@ -56,9 +61,9 @@ func (o *Ops) backupExportRoot() string {
 // BackupExportDir is the directory that holds staged download archives.
 func (o *Ops) BackupExportDir() string { return o.backupExportRoot() }
 
-// BackupExport restores a snapshot into a temporary tree and writes a tar.gz
-// the panel can stream. All packs the whole snapshot; otherwise sites and
-// includePanel follow the same paths as restore.
+// BackupExport restores a snapshot into a temporary tree and writes an
+// encrypted tar.gz the panel can stream. All packs the whole snapshot;
+// otherwise sites and includePanel follow the same paths as restore.
 func (o *Ops) BackupExport(ctx context.Context, args BackupExportArgs) (*BackupExportResult, error) {
 	snapID := strings.TrimSpace(args.SnapshotID)
 	if snapID == "" {
@@ -66,6 +71,9 @@ func (o *Ops) BackupExport(ctx context.Context, args BackupExportArgs) (*BackupE
 	}
 	if !args.All && len(args.Sites) == 0 && !args.IncludePanel {
 		return nil, fmt.Errorf("select at least one site or include panel state")
+	}
+	if err := ValidateBackupPassword(args.Password); err != nil {
+		return nil, err
 	}
 	if !o.resticOK() {
 		return nil, fmt.Errorf("restic not installed; run: %s", resticInstallHint())
@@ -82,13 +90,6 @@ func (o *Ops) BackupExport(ctx context.Context, args BackupExportArgs) (*BackupE
 	if err != nil {
 		return nil, err
 	}
-
-	exportDir := o.backupExportRoot()
-	if err := os.MkdirAll(exportDir, 0o711); err != nil {
-		return nil, err
-	}
-	applyExportDirOwner(exportDir, args.OwnerUID, args.OwnerGID)
-	sweepStaleExports(exportDir)
 
 	runID := time.Now().UTC().Format("20060102T150405Z")
 	staging := filepath.Join(o.restoreStagingRoot(), "export-"+runID)
@@ -110,18 +111,30 @@ func (o *Ops) BackupExport(ctx context.Context, args BackupExportArgs) (*BackupE
 		return nil, fmt.Errorf("snapshot %s: %w", snapID, err)
 	}
 
-	token, err := newExportToken()
-	if err != nil {
-		return nil, err
-	}
 	short := snapID
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	filename := fmt.Sprintf("webor-%s-%s.tar.gz", short, runID)
+	filename := fmt.Sprintf("webor-%s-%s%s", short, runID, BackupFileExt)
+	return o.publishExport(snapRoot, filename, args.Password, args.OwnerUID, args.OwnerGID)
+}
+
+// publishExport encrypts srcRoot into the export directory and returns a
+// one-time download token.
+func (o *Ops) publishExport(srcRoot, filename, password string, ownerUID, ownerGID int) (*BackupExportResult, error) {
+	exportDir := o.backupExportRoot()
+	if err := os.MkdirAll(exportDir, 0o711); err != nil {
+		return nil, err
+	}
+	applyExportDirOwner(exportDir, ownerUID, ownerGID)
+	sweepStaleExports(exportDir)
+
+	token, err := newExportToken()
+	if err != nil {
+		return nil, err
+	}
 	dest := filepath.Join(exportDir, token+".tar.gz")
-	if err := writeTarGz(snapRoot, dest); err != nil {
-		_ = os.Remove(dest)
+	if err := writeEncryptedArchive(srcRoot, dest, password); err != nil {
 		return nil, err
 	}
 	metaPath := filepath.Join(exportDir, token+".json")
@@ -130,8 +143,8 @@ func (o *Ops) BackupExport(ctx context.Context, args BackupExportArgs) (*BackupE
 		_ = os.Remove(dest)
 		return nil, err
 	}
-	applyExportOwner(dest, args.OwnerUID, args.OwnerGID)
-	applyExportOwner(metaPath, args.OwnerUID, args.OwnerGID)
+	applyExportOwner(dest, ownerUID, ownerGID)
+	applyExportOwner(metaPath, ownerUID, ownerGID)
 
 	st, err := os.Stat(dest)
 	if err != nil {
@@ -157,7 +170,7 @@ func (o *Ops) OpenBackupExport(token string) (string, string, error) {
 	if _, err := os.Stat(path); err != nil {
 		return "", "", err
 	}
-	filename := "webor-backup.tar.gz"
+	filename := "webor-backup" + BackupFileExt
 	if raw, err := os.ReadFile(filepath.Join(dir, token+".json")); err == nil {
 		var meta struct {
 			Filename string `json:"filename"`
@@ -189,11 +202,8 @@ func newExportToken() (string, error) {
 
 func safeTarName(raw string) string {
 	raw = filepath.Base(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"))
-	if raw == "" || raw == "." || raw == ".." {
-		return "webor-backup.tar.gz"
-	}
-	if !strings.HasSuffix(strings.ToLower(raw), ".tar.gz") {
-		return "webor-backup.tar.gz"
+	if raw == "" || raw == "." || raw == ".." || !strings.HasSuffix(strings.ToLower(raw), BackupFileExt) {
+		return "webor-backup" + BackupFileExt
 	}
 	return raw
 }
@@ -231,12 +241,36 @@ func sweepStaleExports(dir string) {
 	}
 }
 
-func writeTarGz(srcDir, dest string) error {
+// writeEncryptedArchive writes srcDir as tar.gz encrypted to password (age scrypt).
+func writeEncryptedArchive(srcDir, dest, password string) (err error) {
+	rcpt, err := age.NewScryptRecipient(password)
+	if err != nil {
+		return err
+	}
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	gz := gzip.NewWriter(f)
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(dest)
+		}
+	}()
+	enc, err := age.Encrypt(f, rcpt)
+	if err != nil {
+		return err
+	}
+	if err := writeTarGzTo(enc, srcDir); err != nil {
+		return err
+	}
+	return enc.Close()
+}
+
+func writeTarGzTo(w io.Writer, srcDir string) error {
+	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	walkErr := filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -284,22 +318,5 @@ func writeTarGz(srcDir, dest string) error {
 	})
 	tarErr := tw.Close()
 	gzErr := gz.Close()
-	fErr := f.Close()
-	if walkErr != nil {
-		_ = os.Remove(dest)
-		return walkErr
-	}
-	if tarErr != nil {
-		_ = os.Remove(dest)
-		return tarErr
-	}
-	if gzErr != nil {
-		_ = os.Remove(dest)
-		return gzErr
-	}
-	if fErr != nil {
-		_ = os.Remove(dest)
-		return fErr
-	}
-	return nil
+	return errors.Join(walkErr, tarErr, gzErr)
 }

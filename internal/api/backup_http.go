@@ -27,6 +27,7 @@ func (s *Server) MountBackup(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/backup/download", s.handleBackupDownload)
 	mux.HandleFunc("GET /api/backup/download/{token}", s.handleBackupDownloadGet)
 	mux.HandleFunc("POST /api/backup/forget", s.handleBackupForget)
+	s.mountBackupFileRoutes(mux)
 }
 
 func (s *Server) handleBackupGet(w http.ResponseWriter, r *http.Request) {
@@ -357,6 +358,7 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 		Sites        []string `json:"sites"`
 		IncludePanel bool     `json:"include_panel"`
 		All          bool     `json:"all"`
+		Password     string   `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
 		s.writeErr(w, 400, "invalid json")
@@ -368,6 +370,7 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 		Sites:        body.Sites,
 		IncludePanel: body.IncludePanel,
 		All:          body.All,
+		Password:     body.Password,
 	}
 	if err := ipc.ValidateBackupExportArgs(args); err != nil {
 		s.writeErr(w, 400, err.Error())
@@ -398,6 +401,7 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 			IncludePanel: body.IncludePanel,
 			All:          body.All,
 			ConfigPath:   s.configPath(),
+			Password:     body.Password,
 			OwnerUID:     os.Getuid(),
 			OwnerGID:     os.Getgid(),
 		})
@@ -436,7 +440,7 @@ func (s *Server) handleBackupDownloadGet(w http.ResponseWriter, r *http.Request)
 		s.writeErr(w, 404, "download expired or not found")
 		return
 	}
-	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, filename, st.ModTime(), f)

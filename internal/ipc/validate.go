@@ -1263,7 +1263,43 @@ func ValidateBackupExportArgs(a BackupExportArgs) error {
 	if defaultBackupConfigPath(a.ConfigPath) == "" {
 		return fmt.Errorf("invalid config_path")
 	}
+	return helper.ValidateBackupPassword(a.Password)
+}
+
+var backupTokenRE = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+// ValidateBackupExportFileArgs validates BackupExportFile.
+func ValidateBackupExportFileArgs(a BackupExportFileArgs) error {
+	if defaultBackupConfigPath(a.ConfigPath) == "" {
+		return fmt.Errorf("invalid config_path")
+	}
+	return helper.ValidateBackupPassword(a.Password)
+}
+
+// ValidateBackupImportOpenArgs validates BackupImportOpen.
+func ValidateBackupImportOpenArgs(a BackupImportOpenArgs) error {
+	if !backupTokenRE.MatchString(a.Token) {
+		return fmt.Errorf("invalid token")
+	}
+	if a.Password == "" {
+		return fmt.Errorf("password is required")
+	}
 	return nil
+}
+
+// ValidateBackupImportRestoreArgs validates BackupImportRestore.
+func ValidateBackupImportRestoreArgs(a BackupImportRestoreArgs) error {
+	if !backupTokenRE.MatchString(a.Token) {
+		return fmt.Errorf("invalid token")
+	}
+	return ValidateBackupRestoreArgs(BackupRestoreArgs{
+		ConfigPath:   a.ConfigPath,
+		StateDir:     a.StateDir,
+		SnapshotID:   a.Token,
+		Sites:        a.Sites,
+		IncludePanel: a.IncludePanel,
+		ApprovalID:   a.ApprovalID,
+	})
 }
 
 // ValidateBackupStatusArgs validates BackupStatus.

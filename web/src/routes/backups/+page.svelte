@@ -74,13 +74,46 @@
 	let downloading = $state<'' | 'selected' | 'all'>('');
 	let loadingSites = $state(false);
 
+	const MIN_FILE_PASSWORD = 8;
+
+	type ImportInfo = {
+		token: string;
+		hostname?: string;
+		created_at?: string;
+		webor_version?: string;
+		sites: ManifestSite[];
+		has_panel: boolean;
+	};
+
+	let downloadPassword = $state('');
+	let filePassword = $state('');
+	let filePasswordConfirm = $state('');
+	let creatingFile = $state(false);
+	let importFile = $state<File | null>(null);
+	let importPassword = $state('');
+	let uploadPct = $state(0);
+	let uploading = $state(false);
+	let opening = $state(false);
+	let uploadedToken = $state('');
+	let importInfo = $state.raw<ImportInfo | null>(null);
+	let importSites = $state.raw<string[]>([]);
+	let importPanel = $state(false);
+	let importRestoring = $state(false);
+	/** Snapshots whose manifest was read and lists no sites. */
+	let emptySnapshots = $state.raw<string[]>([]);
+
 	type ApprAction =
 		| { kind: 'configure' }
-		| { kind: 'restore'; snapshot_id: string; sites: string[]; include_panel: boolean };
+		| { kind: 'restore'; snapshot_id: string; sites: string[]; include_panel: boolean }
+		| { kind: 'import'; token: string; sites: string[]; include_panel: boolean };
 
 	const approval = new ApprovalFlow<ApprAction>({
-		operationFor: (a) => (a.kind === 'configure' ? 'BackupConfigure' : 'BackupRestore'),
+		operationFor: (a) =>
+			a.kind === 'configure' ? 'BackupConfigure' : a.kind === 'import' ? 'BackupImportRestore' : 'BackupRestore',
 		argsFor: (op, a) => {
+			if (a?.kind === 'import') {
+				return { token: a.token, sites: a.sites, include_panel: a.include_panel };
+			}
 			if (op === 'BackupConfigure' || a?.kind === 'configure') {
 				const storage = storagePayload();
 				return {
@@ -101,6 +134,7 @@
 		},
 		resume: async (action, approvalId) => {
 			if (action.kind === 'configure') await saveConfigure(approvalId);
+			else if (action.kind === 'import') await doImportRestore(approvalId, action);
 			else await doRestore(approvalId, action);
 		},
 		onError: (m) => toasts.error(m)
@@ -207,6 +241,7 @@
 			snapshots = snapshots.map((s) =>
 				s.id === id || s.short_id === id ? { ...s, sites } : s
 			);
+			if (!sites.length) emptySnapshots = [...emptySnapshots, id];
 		} catch {
 			/* keep manual entry fallback */
 		} finally {
@@ -383,10 +418,11 @@
 				}
 			});
 			if (!r.ok) {
-				if (r.status === 403 || r.data.approval_operation) {
+				if (r.status === 403) {
 					await approval.begin(r.data, action);
 					return;
 				}
+				approval.clear();
 				toasts.error(r.data.error || 'Restore failed');
 				return;
 			}
@@ -407,6 +443,10 @@
 			toasts.error('Select at least one site or panel state');
 			return;
 		}
+		if (downloadPassword.length < MIN_FILE_PASSWORD) {
+			toasts.error(`Enter a file password of at least ${MIN_FILE_PASSWORD} characters`);
+			return;
+		}
 		downloading = all ? 'all' : 'selected';
 		try {
 			const r = await request<{ token?: string; filename?: string }>('/api/backup/download', {
@@ -415,7 +455,8 @@
 					snapshot_id: selectedSnap,
 					sites,
 					include_panel: all ? false : includePanel,
-					all
+					all,
+					password: downloadPassword
 				}
 			});
 			if (!r.ok || !r.data.token) {
@@ -428,6 +469,179 @@
 		} finally {
 			downloading = '';
 		}
+	}
+
+	async function createBackupFile() {
+		if (filePassword.length < MIN_FILE_PASSWORD) {
+			toasts.error(`Use a password of at least ${MIN_FILE_PASSWORD} characters`);
+			return;
+		}
+		if (filePassword !== filePasswordConfirm) {
+			toasts.error('Passwords do not match');
+			return;
+		}
+		creatingFile = true;
+		try {
+			const r = await request<{ token?: string }>('/api/backup/file', {
+				method: 'POST',
+				json: { password: filePassword }
+			});
+			if (!r.ok || !r.data.token) {
+				toasts.error(r.data.error || 'Could not create backup file');
+				return;
+			}
+			filePassword = '';
+			filePasswordConfirm = '';
+			window.location.assign(`/api/backup/download/${encodeURIComponent(r.data.token)}`);
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			creatingFile = false;
+		}
+	}
+
+	function uploadBackupFile(file: File): Promise<string> {
+		return new Promise((resolve, reject) => {
+			const xhr = new XMLHttpRequest();
+			xhr.open('POST', '/api/backup/imports');
+			xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+			xhr.upload.onprogress = (e) => {
+				if (e.lengthComputable) uploadPct = Math.round((e.loaded / e.total) * 100);
+			};
+			xhr.onload = () => {
+				let data: { token?: string; error?: string } = {};
+				try {
+					data = JSON.parse(xhr.responseText);
+				} catch {
+					/* non-JSON error page */
+				}
+				if (xhr.status === 200 && data.token) resolve(data.token);
+				else reject(new Error(data.error || `Upload failed (${xhr.status})`));
+			};
+			xhr.onerror = () => reject(new Error('Upload failed: could not reach the panel'));
+			xhr.send(file);
+		});
+	}
+
+	async function openBackupFile() {
+		if (!importFile) {
+			toasts.error('Choose a backup file');
+			return;
+		}
+		if (!importPassword) {
+			toasts.error('Enter the backup file password');
+			return;
+		}
+		try {
+			if (!uploadedToken) {
+				uploading = true;
+				uploadPct = 0;
+				uploadedToken = await uploadBackupFile(importFile);
+				uploading = false;
+			}
+			const token = uploadedToken;
+			opening = true;
+			const r = await request<{ import?: ImportInfo }>(
+				`/api/backup/imports/${encodeURIComponent(token)}/open`,
+				{ method: 'POST', json: { password: importPassword } }
+			);
+			if (!r.ok || !r.data.import) {
+				toasts.error(r.data.error || 'Could not open backup file');
+				// Keep the upload for a password retry; anything else needs a fresh upload.
+				if (!/password/i.test(r.data.error || '')) {
+					uploadedToken = '';
+					await discardImport(token);
+				}
+				return;
+			}
+			uploadedToken = '';
+			importInfo = r.data.import;
+			importSites = r.data.import.sites.map((s) => s.name);
+			importPanel = false;
+			importPassword = '';
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			uploading = false;
+			opening = false;
+		}
+	}
+
+	async function discardImport(token: string) {
+		try {
+			await request(`/api/backup/imports/${encodeURIComponent(token)}`, { method: 'DELETE' });
+		} catch {
+			/* stale uploads are swept on the server */
+		}
+	}
+
+	async function closeImport() {
+		const token = importInfo?.token || uploadedToken;
+		importInfo = null;
+		uploadedToken = '';
+		importSites = [];
+		importPanel = false;
+		importFile = null;
+		if (token) await discardImport(token);
+	}
+
+	function toggleImportSite(name: string) {
+		importSites = importSites.includes(name)
+			? importSites.filter((s) => s !== name)
+			: [...importSites, name];
+	}
+
+	async function startImportRestore() {
+		if (!importInfo) return;
+		if (!importSites.length && !importPanel) {
+			toasts.error('Select at least one site or panel state');
+			return;
+		}
+		await doImportRestore(undefined, {
+			kind: 'import',
+			token: importInfo.token,
+			sites: importSites,
+			include_panel: importPanel
+		});
+	}
+
+	async function doImportRestore(approvalId: string | undefined, action: Extract<ApprAction, { kind: 'import' }>) {
+		importRestoring = true;
+		try {
+			const r = await request<{ warning?: string }>(
+				`/api/backup/imports/${encodeURIComponent(action.token)}/restore`,
+				{
+					method: 'POST',
+					json: {
+						sites: action.sites,
+						include_panel: action.include_panel,
+						approval_id: approvalId || undefined
+					}
+				}
+			);
+			if (!r.ok) {
+				if (r.status === 403) {
+					await approval.begin(r.data, action);
+					return;
+				}
+				approval.clear();
+				toasts.error(r.data.error || 'Restore failed');
+				return;
+			}
+			approval.clear();
+			if (r.data.warning) toasts.error(`Restored with warnings: ${r.data.warning}`);
+			else toasts.success(`Restored ${action.sites.length} site${action.sites.length === 1 ? '' : 's'}`);
+		} catch (e) {
+			toasts.error(errorMessage(e));
+		} finally {
+			importRestoring = false;
+		}
+	}
+
+	function onImportFileChange(event: Event) {
+		const file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null;
+		if (importInfo || uploadedToken) void closeImport();
+		importFile = file;
 	}
 
 	onMount(() => {
@@ -656,15 +870,21 @@
 					{running ? 'Backing up…' : 'Backup now'}
 				</button>
 				{#if !settings?.configured}
-					<p class="hint">Configure storage first.</p>
+					<p class="hint">Configure storage first, or download a backup file below (no S3 needed).</p>
 				{/if}
 			</Card>
 
-			<Card title="Restore" description="Pick a snapshot, then choose sites. Requires root approval.">
+			<Card title="Restore from S3" description="Pick a snapshot, then choose sites. Requires root approval.">
 				{#if loadingSnapshots}
 					<Skeleton lines={4} />
 				{:else if !snapshots.length}
-					<EmptyState icon="server" title="No snapshots yet" description="Run a backup after configuring S3." />
+					<EmptyState
+						icon="server"
+						title="No snapshots yet"
+						description={settings?.configured
+							? 'Run a backup to create the first snapshot.'
+							: 'Configure S3 storage, or use Restore from file below.'}
+					/>
 				{:else}
 					<label class="wbr-field">
 						<span>Snapshot</span>
@@ -701,6 +921,8 @@
 								</label>
 							{/each}
 						</div>
+					{:else if emptySnapshots.includes(selectedSnap)}
+						<p class="hint">This snapshot contains no sites. Tick “Include panel state” to restore panel settings only.</p>
 					{:else if selectedSnap}
 						<label class="wbr-field">
 							<span>Site names</span>
@@ -716,6 +938,11 @@
 					<label class="check">
 						<input type="checkbox" bind:checked={includePanel} />
 						<span>Include panel state (SQLite)</span>
+					</label>
+					<label class="wbr-field">
+						<span>Download password</span>
+						<input type="password" bind:value={downloadPassword} autocomplete="new-password" />
+						<span class="hint">Downloads are encrypted. You need this password to restore the file; Webor does not keep it.</span>
 					</label>
 					<div class="form-actions">
 						<button class="wbr-btn" type="button" disabled={restoring || downloading !== '' || !selectedSnap} onclick={startRestore}>
@@ -742,6 +969,112 @@
 				{/if}
 			</Card>
 		</div>
+	</div>
+
+	<div class="files">
+		<Card
+			title="Download backup file"
+			description="An encrypted file with every site, its databases and the panel settings. No S3 needed."
+		>
+			<form
+				class="form"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void createBackupFile();
+				}}
+			>
+				<label class="wbr-field">
+					<span>File password</span>
+					<input type="password" bind:value={filePassword} autocomplete="new-password" required />
+				</label>
+				<label class="wbr-field">
+					<span>Confirm password</span>
+					<input type="password" bind:value={filePasswordConfirm} autocomplete="new-password" required />
+					<span class="hint">
+						At least {MIN_FILE_PASSWORD} characters. Keep it safe: without it the file cannot be restored.
+					</span>
+				</label>
+				<div class="form-actions">
+					<button class="wbr-btn" type="submit" disabled={creatingFile}>
+						<Icon name="download" size={15} />
+						{creatingFile ? 'Creating backup file…' : 'Create and download'}
+					</button>
+				</div>
+			</form>
+		</Card>
+
+		<Card
+			title="Restore from file"
+			description="Upload a Webor backup file (.tar.gz.age) from this or another server. Requires root approval."
+		>
+			{#if !importInfo}
+				<form
+					class="form"
+					onsubmit={(e) => {
+						e.preventDefault();
+						void openBackupFile();
+					}}
+				>
+					<label class="wbr-field">
+						<span>Backup file</span>
+						<input type="file" accept=".age" onchange={onImportFileChange} required />
+					</label>
+					<label class="wbr-field">
+						<span>File password</span>
+						<input type="password" bind:value={importPassword} autocomplete="off" required />
+					</label>
+					{#if uploading}
+						<progress max="100" value={uploadPct} aria-label="Upload progress"></progress>
+					{/if}
+					<div class="form-actions">
+						<button class="wbr-btn" type="submit" disabled={uploading || opening || !importFile}>
+							<Icon name="upload" size={15} />
+							{uploading ? `Uploading… ${uploadPct}%` : opening ? 'Opening…' : 'Upload and open'}
+						</button>
+					</div>
+				</form>
+			{:else}
+				<div class="form">
+					<p class="import-meta">
+						From <strong>{importInfo.hostname || 'unknown server'}</strong>
+						{#if importInfo.created_at}· {new Date(importInfo.created_at).toLocaleString()}{/if}
+						{#if importInfo.webor_version}· Webor {importInfo.webor_version}{/if}
+					</p>
+					{#if importInfo.sites.length}
+						<div class="sites">
+							{#each importInfo.sites as site (site.name)}
+								<label class="check">
+									<input
+										type="checkbox"
+										checked={importSites.includes(site.name)}
+										onchange={() => toggleImportSite(site.name)}
+									/>
+									<span>{site.name}{#if site.type}<small> · {site.type}</small>{/if}</span>
+								</label>
+							{/each}
+						</div>
+					{:else}
+						<p class="hint">This file contains no sites.</p>
+					{/if}
+					{#if importInfo.has_panel}
+						<label class="check">
+							<input type="checkbox" bind:checked={importPanel} />
+							<span>Include panel state (SQLite)</span>
+						</label>
+					{/if}
+					<p class="hint">Restoring overwrites the selected sites’ files. Install any database engines they use from the Databases page first.</p>
+					<div class="form-actions">
+						<button class="wbr-btn" type="button" disabled={importRestoring} onclick={startImportRestore}>
+							<Icon name="download" size={15} />
+							{importRestoring ? 'Restoring…' : 'Restore selected'}
+						</button>
+						<button class="wbr-btn wbr-btn-ghost" type="button" disabled={importRestoring} onclick={closeImport}>
+							Close file
+						</button>
+					</div>
+				</div>
+			{/if}
+		</Card>
 	</div>
 
 	<section class="logs" aria-labelledby="backup-logs-heading">
@@ -783,6 +1116,21 @@
 	.stack {
 		display: grid;
 		gap: 1rem;
+	}
+	.files {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+		gap: 1rem;
+		align-items: start;
+		margin-top: 1rem;
+	}
+	.import-meta {
+		margin: 0;
+		font-size: 0.88rem;
+		color: var(--muted);
+	}
+	progress {
+		width: 100%;
 	}
 	.logs {
 		display: grid;

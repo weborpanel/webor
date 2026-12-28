@@ -96,6 +96,10 @@ const (
 	OpBackupForget               = "BackupForget"
 	OpBackupRestore              = "BackupRestore"
 	OpBackupExport               = "BackupExport"
+	OpBackupExportFile           = "BackupExportFile"
+	OpBackupImportOpen           = "BackupImportOpen"
+	OpBackupImportRestore        = "BackupImportRestore"
+	OpBackupImportDiscard        = "BackupImportDiscard"
 	OpBackupStatus               = "BackupStatus"
 	OpEnsureBackupSchedule       = "EnsureBackupSchedule"
 	OpEnsureNodeRuntime          = "EnsureNodeRuntime"
@@ -696,6 +700,34 @@ type BackupExportArgs struct {
 	Sites        []string `json:"sites,omitempty"`
 	IncludePanel bool     `json:"include_panel,omitempty"`
 	All          bool     `json:"all,omitempty"`
+	Password     string   `json:"password"`
+}
+
+// BackupExportFileArgs builds an encrypted backup file from the live server (no S3).
+type BackupExportFileArgs struct {
+	ConfigPath string `json:"config_path,omitempty"`
+	Password   string `json:"password"`
+}
+
+// BackupImportOpenArgs decrypts an uploaded backup file and lists its sites.
+type BackupImportOpenArgs struct {
+	Token    string `json:"token"`
+	Password string `json:"password"`
+}
+
+// BackupImportRestoreArgs restores sites from an opened backup file (approval-gated).
+type BackupImportRestoreArgs struct {
+	ConfigPath   string   `json:"config_path,omitempty"`
+	StateDir     string   `json:"state_dir,omitempty"`
+	Token        string   `json:"token"`
+	Sites        []string `json:"sites"`
+	IncludePanel bool     `json:"include_panel,omitempty"`
+	ApprovalID   string   `json:"approval_id"`
+}
+
+// BackupImportDiscardArgs removes an uploaded backup file and its unpacked tree.
+type BackupImportDiscardArgs struct {
+	Token string `json:"token"`
 }
 
 // BackupStatusArgs reports restic/credentials readiness.
