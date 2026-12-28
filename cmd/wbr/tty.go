@@ -2,47 +2,61 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
-func printApprovalPlan(preview map[string]any) {
-	args, _ := preview["args_json"].(string)
-	var doc struct {
-		Lines    []string `json:"lines"`
-		PlanHash string   `json:"plan_hash"`
-	}
-	if json.Unmarshal([]byte(args), &doc) == nil && len(doc.Lines) > 0 {
-		for _, line := range doc.Lines {
-			fmt.Println("-", line)
-		}
-		if doc.PlanHash != "" {
-			short := doc.PlanHash
-			if len(short) > 12 {
-				short = short[:12]
-			}
-			fmt.Println("plan", short)
-		}
-		return
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(preview)
+// One reader for all prompts: a second bufio.Reader on stdin would swallow
+// input already buffered by the first.
+var stdin = bufio.NewReader(os.Stdin)
+
+func stdinIsTTY() bool {
+	_, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), unix.TCGETS)
+	return err == nil
 }
 
-func confirmTTY() bool {
-	info, err := os.Stdin.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+func readLine() (string, bool) {
+	line, err := stdin.ReadString('\n')
+	if err != nil && (err != io.EOF || line == "") {
+		return "", false
+	}
+	return strings.TrimSpace(line), true
+}
+
+func confirmTTY(prompt string) bool {
+	if !stdinIsTTY() {
 		return false
 	}
-	fmt.Fprint(os.Stderr, "Approve? [y/N] ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err != io.EOF {
+	fmt.Fprint(os.Stderr, prompt+" [y/N] ")
+	line, ok := readLine()
+	if !ok {
 		return false
 	}
-	line = strings.TrimSpace(strings.ToLower(line))
+	line = strings.ToLower(line)
 	return line == "y" || line == "yes"
+}
+
+// termSafe renders text that came from the panel (domains, file names, plan
+// lines) as visible escapes when it contains control, bidi-override, or
+// zero-width characters, so it cannot move the cursor, recolor, or hide part
+// of an approval plan in root's terminal.
+func termSafe(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
+			fmt.Fprintf(&b, "\\x%02x", r)
+		case r == 0x061c, r >= 0x200b && r <= 0x200f, r >= 0x2028 && r <= 0x202e,
+			r >= 0x2066 && r <= 0x2069, r == 0xfeff:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

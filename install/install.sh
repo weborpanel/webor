@@ -626,8 +626,8 @@ print_next_steps() {
   2. Point A/AAAA for your panel domain to: ${EXPECTED_A:-SERVER_IP}
   3. Open firewall for TCP ${port} now; 80/443 when moving behind Caddy.
   4. Dangerous ops need step-up approval:
-       wbr approve list
-       wbr approve <id>
+       sudo wbr approve          (pick from the pending list)
+       sudo wbr approve <id>
   5. Re-run this installer anytime; it is idempotent.
 
   Config:  ${ETC_DIR}/panel.env  (+ ${ETC_DIR}/config.yaml)

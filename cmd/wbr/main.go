@@ -103,91 +103,31 @@ func runLogs(args []string) int {
 func runApprove(args []string) int {
 	fs := flag.NewFlagSet("approve", flag.ExitOnError)
 	socket := fs.String("socket", ipc.DefaultSocketPath, "helper Unix socket")
+	asJSON := fs.Bool("json", false, "list: print raw JSON")
 	_ = fs.Parse(args)
-	if fs.NArg() == 0 {
-		fmt.Fprintln(os.Stderr, "usage: wbr approve list | wbr approve <approval-id>")
-		return 2
+	rest := fs.Args()
+	if len(rest) > 0 {
+		_ = fs.Parse(rest[1:])
+		rest = append([]string{rest[0]}, fs.Args()...)
 	}
 	if err := requireRoot(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if fs.Arg(0) == "list" {
-		resp, err := ipc.Call(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpListApprovals, Args: json.RawMessage(`{}`)})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		if !resp.OK {
-			fmt.Fprintln(os.Stderr, resp.Error)
-			return 1
-		}
-		var rows []map[string]any
-		if err := json.Unmarshal([]byte(resp.Message), &rows); err != nil {
-			fmt.Println(resp.Message)
-			return 0
-		}
-		if len(rows) == 0 {
-			fmt.Println("no pending approvals")
-			return 0
-		}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(rows)
-		return 0
-	}
-	if fs.Arg(0) == "deny" {
-		if fs.NArg() < 2 {
+	switch {
+	case len(rest) == 0:
+		return approvePicker(*socket)
+	case rest[0] == "list":
+		return approveList(*socket, *asJSON)
+	case rest[0] == "deny":
+		if len(rest) < 2 {
 			fmt.Fprintln(os.Stderr, "usage: wbr approve deny <approval-id>")
 			return 2
 		}
-		raw, _ := json.Marshal(ipc.ApproveArgs{ID: fs.Arg(1), ApprovedBy: "wbr"})
-		resp, err := ipc.Call(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpDenyApproval, Args: raw})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		printResp(resp)
-		if !resp.OK {
-			return 1
-		}
-		return 0
+		return denyOne(*socket, rest[1])
+	default:
+		return approveOne(*socket, rest[0])
 	}
-	id := fs.Arg(0)
-	// Preview what root is approving (operation + bound args).
-	prevRaw, _ := json.Marshal(ipc.GetApprovalArgs{ID: id})
-	prev, err := ipc.Call(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpGetApproval, Args: prevRaw})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if !prev.OK {
-		fmt.Fprintln(os.Stderr, prev.Error)
-		return 1
-	}
-	fmt.Println("Approving request:")
-	var preview map[string]any
-	if err := json.Unmarshal([]byte(prev.Message), &preview); err != nil {
-		fmt.Println(prev.Message)
-	} else {
-		printApprovalPlan(preview)
-	}
-	fmt.Println()
-	if !confirmTTY() {
-		fmt.Fprintln(os.Stderr, "refusing to approve without a terminal confirmation")
-		return 1
-	}
-	raw, _ := json.Marshal(ipc.ApproveArgs{ID: id, ApprovedBy: "wbr"})
-	resp, err := ipc.Call(*socket, ipc.Request{ID: "wbr", Operation: ipc.OpApprove, Args: raw})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	printResp(resp)
-	if !resp.OK {
-		return 1
-	}
-	return 0
 }
 
 func runRequestApproval(args []string) int {
@@ -319,7 +259,7 @@ func runDoctor(args []string) int {
 	fmt.Println("  Or open TCP for the panel first-run port plus 80/443 when behind Caddy.")
 	fmt.Println()
 	fmt.Println("Approvals:")
-	fmt.Println("  sudo wbr approve list")
+	fmt.Println("  sudo wbr approve        # pick from pending approvals")
 	fmt.Println("  sudo wbr approve <id>")
 	fmt.Println()
 	fmt.Println("Lost authenticator (TOTP lockout):")
@@ -538,7 +478,8 @@ Usage:
   wbr backup run                   (via helper; used by webor-backup.timer)
   wbr logs rotate                  (via helper; used by webor-logrotate.timer)
   wbr request-approval -domain example.com [-op DeleteSiteUser -delete-data]
-  wbr approve list                 (root)
+  wbr approve                      (root; pick from pending approvals)
+  wbr approve list [-json]         (root)
   wbr approve <approval-id>        (root; prints the plan and asks)
   wbr approve deny <approval-id>   (root)
   wbr recover totp                 (root; clear 2FA after lockout; SSH to VPS)

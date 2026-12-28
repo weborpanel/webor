@@ -176,6 +176,7 @@ func makeListApprovals(store *auth.Store) HandlerFunc {
 			ID         string `json:"id"`
 			Operation  string `json:"operation"`
 			ArgsJSON   string `json:"args_json"`
+			CreatedAt  string `json:"created_at"`
 			ExpiresAt  string `json:"expires_at"`
 			ApprovedBy string `json:"approved_by,omitempty"`
 		}
@@ -185,6 +186,7 @@ func makeListApprovals(store *auth.Store) HandlerFunc {
 				ID:         a.ID,
 				Operation:  a.Operation,
 				ArgsJSON:   a.ArgsJSON,
+				CreatedAt:  a.CreatedAt.UTC().Format(time.RFC3339),
 				ExpiresAt:  a.ExpiresAt.UTC().Format(time.RFC3339),
 				ApprovedBy: a.ApprovedBy,
 			})
