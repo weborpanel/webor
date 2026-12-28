@@ -14,6 +14,7 @@
 	let error = $state('');
 	let submitting = $state(false);
 	let totpInput = $state<HTMLInputElement | null>(null);
+	const host = location.host;
 
 	onMount(async () => {
 		try {
@@ -104,9 +105,10 @@
 </svelte:head>
 
 <section class="auth-card">
+	<img class="mark" src="/icon.svg" width="44" height="44" alt="" aria-hidden="true" />
 	{#if step === 'credentials'}
 		<h1>Welcome back</h1>
-		<p class="lede">Sign in to manage your sites.</p>
+		<p class="lede">Sign in to manage the sites on <strong>{host}</strong>.</p>
 
 		<form method="post" onsubmit={onCredentials}>
 			<label class="wbr-field">
@@ -130,6 +132,7 @@
 				{submitting ? 'Signing in…' : 'Sign in'}
 			</button>
 		</form>
+		<p class="help">Locked out? Run <code>sudo wbr recover</code> on the server.</p>
 	{:else}
 		<h1>Two-factor authentication</h1>
 		<p class="lede">Enter the code from your authenticator app for <strong>{email}</strong>.</p>
@@ -166,11 +169,17 @@
 	.auth-card {
 		width: min(26rem, 100%);
 		margin: auto;
-		padding: 2rem;
+		padding: 2.25rem 2rem 1.75rem;
 		background: var(--surface);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-lg);
+	}
+
+	.mark {
+		display: block;
+		margin-bottom: 1.25rem;
+		border-radius: 12px;
 	}
 
 	h1 {
@@ -202,5 +211,18 @@
 
 	.back {
 		width: 100%;
+	}
+
+	.help {
+		margin: 1.25rem 0 0;
+		padding-top: 1rem;
+		border-top: 1px solid var(--border);
+		font-size: 0.85rem;
+		color: var(--subtle);
+	}
+
+	.help code {
+		font-size: 0.8rem;
+		color: var(--muted);
 	}
 </style>
