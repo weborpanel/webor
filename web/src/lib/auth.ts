@@ -27,7 +27,7 @@ export function isPublicPath(pathname: string): boolean {
 	return pathname === '/' || pathname.startsWith('/login') || pathname.startsWith('/setup');
 }
 
-const PROTECTED_PREFIXES = ['/dashboard', '/sites', '/activity', '/approvals', '/account', '/backups'];
+const PROTECTED_PREFIXES = ['/dashboard', '/sites', '/activity', '/approvals', '/account', '/backups', '/databases'];
 
 /** Panel routes that require an authenticated session. */
 export function isProtectedPath(pathname: string): boolean {

@@ -641,46 +641,6 @@ func (s *Server) mariaDBStatus() (*helper.MariaDBStatusResult, error) {
 	return s.ops().MariaDBStatus()
 }
 
-func (s *Server) installPostgres(approvalID string) error {
-	if s.HelperSocket != "" {
-		raw, _ := json.Marshal(ipc.InstallPostgresArgs{ApprovalID: approvalID})
-		resp, err := ipc.Call(s.HelperSocket, ipc.Request{
-			ID: "panel", Operation: ipc.OpInstallPostgres, Args: raw,
-		})
-		if err != nil {
-			return err
-		}
-		if !resp.OK {
-			return fmt.Errorf("%s", resp.Error)
-		}
-		return nil
-	}
-	if approvalID == "" {
-		return fmt.Errorf("approval_id is required")
-	}
-	return s.ops().InstallPostgres()
-}
-
-func (s *Server) installMariaDB(approvalID string) error {
-	if s.HelperSocket != "" {
-		raw, _ := json.Marshal(ipc.InstallMariaDBArgs{ApprovalID: approvalID})
-		resp, err := ipc.Call(s.HelperSocket, ipc.Request{
-			ID: "panel", Operation: ipc.OpInstallMariaDB, Args: raw,
-		})
-		if err != nil {
-			return err
-		}
-		if !resp.OK {
-			return fmt.Errorf("%s", resp.Error)
-		}
-		return nil
-	}
-	if approvalID == "" {
-		return fmt.Errorf("approval_id is required")
-	}
-	return s.ops().InstallMariaDB()
-}
-
 func (s *Server) ensureSiteDatabase(domain, engine, id, approvalID string) (*helper.EnsureSiteDatabaseResult, error) {
 	id = dbengine.NormalizeID(domain, id)
 	if s.HelperSocket != "" {

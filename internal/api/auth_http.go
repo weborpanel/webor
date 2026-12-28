@@ -62,6 +62,9 @@ type Server struct {
 
 	smAddMu   sync.Mutex
 	smAddHits map[string][]time.Time
+
+	engineMu       sync.Mutex
+	engineInstalls map[string]*engineInstallState
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {

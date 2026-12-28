@@ -17,6 +17,8 @@ type MariaDBStatusResult struct {
 	Installed bool   `json:"installed"`
 	Active    bool   `json:"active"`
 	Message   string `json:"message,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Unit      string `json:"unit,omitempty"`
 }
 
 // MariaDBStatus checks for mariadb/mysql client and service.
@@ -29,10 +31,12 @@ func (o *Ops) MariaDBStatus() (*MariaDBStatusResult, error) {
 		}
 	}
 	res.Installed = true
-	for _, unit := range []string{"mariadb", "mysql"} {
+	res.Version = engineVersion("mariadb", []string{"mariadbd", "/usr/sbin/mariadbd", "mysqld", "/usr/sbin/mysqld", "mariadb", "mysql"})
+	for _, unit := range []string{"mariadb", "mysql", "mysqld"} {
 		if out, err := exec.Command("systemctl", "is-active", unit).CombinedOutput(); err == nil {
 			if strings.TrimSpace(string(out)) == "active" {
 				res.Active = true
+				res.Unit = unit
 				res.Message = unit + " active"
 				return res, nil
 			}

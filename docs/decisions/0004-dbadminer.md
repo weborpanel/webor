@@ -24,10 +24,14 @@ docroots.
 4. **SQLite** add/remove is routine (default id → `data/app.db`; other ids →
    `data/<id>.db`).
 5. **Postgres / MariaDB** add/remove require step-up approval bound to
-   `{domain, engine, id}`. Package install is **operator/root** (same as Valkey):
-   the panel does not open an Install* approval from Add; if the engine is
-   missing or inactive, Add returns `install_required` with apt/systemctl
-   hints. Helper `InstallPostgres` / `InstallMariaDB` ops remain for CLI use.
+   `{domain, engine, id}`. Package install stays a separate, explicit step:
+   Add never installs an engine; if the engine is missing or inactive, Add
+   returns `install_required` with apt/systemctl hints. The panel's Databases
+   page (`GET /api/engines`) shows each engine's status, version, unit and the
+   sites using it, and offers Install/Start via `POST /api/engines/{engine}/install`.
+   That opens an `InstallPostgres` / `InstallMariaDB` approval (bound args `{}`)
+   which root confirms with `wbr approve <id>`; the helper then installs and
+   enables the service in the background while the UI polls.
 6. Usernames are fixed (`sites.Username(parent)` for default id; else
    `username_id`). Passwords are rotatable via `RotateDatabasePassword`.
 7. Subdomains are separate sites (`CreateSiteUser` + own `public/`) that share

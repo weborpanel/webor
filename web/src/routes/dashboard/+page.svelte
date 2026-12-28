@@ -21,6 +21,7 @@
 	import { formatBytes, formatDuration, formatPct, formatRate, pctOf } from '#lib/format.ts';
 	import { siteStatus } from '#lib/siteStatus.ts';
 	import { isManagedProxy, isPrimarySite, managedHostHref } from '#lib/siteNav.ts';
+	import { engineStatus, type Engine, type EnginesResponse } from '#lib/engines.ts';
 	import type { AuditEvent, OverviewSite } from '#lib/types.ts';
 
 	const host = new MetricsQuery('/api/metrics/host', '1h');
@@ -29,6 +30,8 @@
 	let eventsLoaded = $state(false);
 	let panel = $state.raw<{ domain?: string; parent_site?: string } | null>(null);
 	let panelLoaded = $state(false);
+	let engines = $state.raw<Engine[]>([]);
+	let enginesLoaded = $state(false);
 	let topBy = $state<'cpu' | 'mem' | 'disk'>('mem');
 	let shareBy = $state<'mem' | 'disk'>('mem');
 
@@ -127,6 +130,17 @@
 				});
 			}
 		}
+		for (const e of engines) {
+			if (e.builtin || e.installing || !e.installed || e.active || !e.sites.length) continue;
+			out.push({
+				key: `engine:${e.engine}`,
+				tone: 'danger',
+				title: `${e.label} is stopped`,
+				detail: `Used by ${e.sites.length} site${e.sites.length === 1 ? '' : 's'}.`,
+				href: '/databases',
+				action: 'Review'
+			});
+		}
 		if (data.pending_approvals > 0) {
 			out.push({
 				key: 'approvals',
@@ -220,11 +234,23 @@
 		}
 	}
 
+	async function loadEngines() {
+		try {
+			const r = await request<EnginesResponse>('/api/engines');
+			if (r.ok) engines = r.data.engines ?? [];
+		} catch {
+			// engine status is optional on the dashboard
+		} finally {
+			enginesLoaded = true;
+		}
+	}
+
 	function refreshAll() {
 		void overview.refresh({ disk: true });
 		void host.load();
 		void loadEvents();
 		void loadPanel();
+		void loadEngines();
 	}
 
 	onMount(() => {
@@ -232,6 +258,7 @@
 		void host.load();
 		void loadEvents();
 		void loadPanel();
+		void loadEngines();
 		const stopOverview = poll(() => void overview.refresh(), 30_000);
 		const stopHost = poll(() => void host.load(), 60_000);
 		return () => {
@@ -504,18 +531,44 @@
 		{/if}
 	</Card>
 
-	<Card title="Recent activity">
-		{#snippet actions()}
-			<a class="wbr-btn wbr-btn-ghost sm" href="/activity">All <Icon name="chevronRight" size={14} /></a>
-		{/snippet}
-		{#if !eventsLoaded}
-			<Skeleton lines={4} height="1.4rem" />
-		{:else if events.length === 0}
-			<EmptyState icon="activity" title="No activity yet" description="Privileged actions are logged here." compact />
-		{:else}
-			<ActivityFeed {events} />
-		{/if}
-	</Card>
+	<div class="side">
+		<Card title="Databases">
+			{#snippet actions()}
+				<a class="wbr-btn wbr-btn-ghost sm" href="/databases">Manage <Icon name="chevronRight" size={14} /></a>
+			{/snippet}
+			{#if !enginesLoaded}
+				<Skeleton lines={4} height="1.4rem" />
+			{:else if engines.length === 0}
+				<p class="wbr-muted">Engine status unavailable.</p>
+			{:else}
+				<ul class="engines">
+					{#each engines as e (e.engine)}
+						{@const st = engineStatus(e)}
+						<li>
+							<span class="engine-name">
+								{e.label}
+								{#if e.version}<small>{e.version}</small>{/if}
+							</span>
+							<StatusPill tone={st.tone} label={st.label} pulse={st.pulse} />
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</Card>
+
+		<Card title="Recent activity">
+			{#snippet actions()}
+				<a class="wbr-btn wbr-btn-ghost sm" href="/activity">All <Icon name="chevronRight" size={14} /></a>
+			{/snippet}
+			{#if !eventsLoaded}
+				<Skeleton lines={4} height="1.4rem" />
+			{:else if events.length === 0}
+				<EmptyState icon="activity" title="No activity yet" description="Privileged actions are logged here." compact />
+			{:else}
+				<ActivityFeed {events} />
+			{/if}
+		</Card>
+	</div>
 </div>
 
 <style>
@@ -542,6 +595,39 @@
 		grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
 		gap: 1rem;
 		align-items: start;
+	}
+
+	.side {
+		display: grid;
+		gap: 1rem;
+		min-width: 0;
+	}
+
+	.engines {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.55rem;
+	}
+
+	.engines li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.engine-name {
+		font-weight: 700;
+		font-size: 0.88rem;
+	}
+
+	.engine-name small {
+		margin-left: 0.35rem;
+		font-weight: 600;
+		color: var(--subtle);
+		font-variant-numeric: tabular-nums;
 	}
 
 	.seg {

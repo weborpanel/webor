@@ -1,0 +1,1 @@
+function e(e){return e.installing?{tone:`info`,label:`Installing`,pulse:!0}:e.builtin?{tone:`ok`,label:`Built in`}:e.installed&&e.active?{tone:`ok`,label:`Running`}:e.installed?{tone:`warn`,label:`Stopped`}:{tone:`neutral`,label:`Not installed`}}export{e as t};

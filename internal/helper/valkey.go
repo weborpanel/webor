@@ -17,6 +17,8 @@ type ValkeyStatusResult struct {
 	Active    bool   `json:"active"`
 	Message   string `json:"message,omitempty"`
 	Binary    string `json:"binary,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Unit      string `json:"unit,omitempty"`
 }
 
 // EnsureSiteCacheResult is returned after creating/reconciling a site cache ACL.
@@ -39,10 +41,12 @@ func (o *Ops) ValkeyStatus() (*ValkeyStatusResult, error) {
 	}
 	res.Binary = bin
 	res.Installed = true
+	res.Version = engineVersion("valkey", []string{"valkey-server", "redis-server", bin})
 	for _, unit := range []string{"valkey", "valkey-server", "redis", "redis-server"} {
 		if out, err := exec.Command("systemctl", "is-active", unit).CombinedOutput(); err == nil {
 			if strings.TrimSpace(string(out)) == "active" {
 				res.Active = true
+				res.Unit = unit
 				res.Message = unit + " active"
 				return res, nil
 			}

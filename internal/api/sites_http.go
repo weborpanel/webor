@@ -78,6 +78,7 @@ func (s *Server) MountSites(mux *http.ServeMux) {
 	s.mountFSRoutes(mux)
 	s.mountDatabaseRoutes(mux)
 	s.mountCacheRoutes(mux)
+	s.mountEngineRoutes(mux)
 	s.mountBackendRoutes(mux)
 	s.mountCronRoutes(mux)
 	s.mountProcessRoutes(mux)

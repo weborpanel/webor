@@ -21,6 +21,8 @@ type PostgresStatusResult struct {
 	Installed bool   `json:"installed"`
 	Active    bool   `json:"active"`
 	Message   string `json:"message,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Unit      string `json:"unit,omitempty"`
 }
 
 // EnsureSiteDatabaseResult is returned after creating/reconciling a site DB.
@@ -48,8 +50,10 @@ func (o *Ops) PostgresStatus() (*PostgresStatusResult, error) {
 		}
 	}
 	res.Installed = true
+	res.Version = engineVersion("postgres", postgresServerBinaries())
 	if unit, ok := postgresActiveUnit(); ok {
 		res.Active = true
+		res.Unit = unit
 		res.Message = unit + " active"
 		return res, nil
 	}
@@ -61,6 +65,8 @@ func postgresUnitCandidates() []string {
 	return []string{
 		"postgresql",
 		"postgresql.service",
+		"postgresql-18",
+		"postgresql-17",
 		"postgresql-16",
 		"postgresql-15",
 		"postgresql-14",
@@ -116,7 +122,7 @@ func (o *Ops) InstallPostgres() error {
 	if err := distro.RunCommands([][]string{{"systemctl", "enable", "--now", "postgresql"}}); err != nil {
 		// Try versioned units on EL.
 		var last error = err
-		for _, unit := range []string{"postgresql-16", "postgresql-15", "postgresql-14"} {
+		for _, unit := range []string{"postgresql-18", "postgresql-17", "postgresql-16", "postgresql-15", "postgresql-14"} {
 			if e := distro.RunCommands([][]string{{"systemctl", "enable", "--now", unit}}); e == nil {
 				last = nil
 				break

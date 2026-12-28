@@ -34,6 +34,7 @@
 		const out: Command[] = [
 			{ id: 'nav:dash', label: 'Dashboard', group: 'Navigate', icon: 'dashboard', run: nav('/dashboard') },
 			{ id: 'nav:sites', label: 'All sites', group: 'Navigate', icon: 'globe', run: nav('/sites') },
+			{ id: 'nav:engines', label: 'Databases', group: 'Navigate', icon: 'database', run: nav('/databases') },
 			{ id: 'nav:activity', label: 'Activity log', group: 'Navigate', icon: 'activity', run: nav('/activity') },
 			{ id: 'nav:approvals', label: 'Approvals', group: 'Navigate', icon: 'shield', run: nav('/approvals') },
 			{ id: 'nav:account', label: 'Account & security', group: 'Navigate', icon: 'user', run: nav('/account') },

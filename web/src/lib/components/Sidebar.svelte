@@ -25,10 +25,11 @@
 	const NAV: NavItem[] = [
 		{ href: '/dashboard', label: 'Dashboard', icon: 'dashboard' },
 		{ href: '/sites', label: 'Sites', icon: 'globe' },
+		{ href: '/databases', label: 'Databases', icon: 'database' },
 		{ href: '/backups', label: 'Backups', icon: 'server' },
 		{ href: '/activity', label: 'Activity', icon: 'activity' },
 		{ href: '/approvals', label: 'Approvals', icon: 'shield' },
-		{ href: '/db/', label: 'Databases', icon: 'database', external: true }
+		{ href: '/db/', label: 'DB browser', icon: 'layers', external: true }
 	];
 
 	let path = $derived(page.url.pathname);

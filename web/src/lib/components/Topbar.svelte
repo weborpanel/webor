@@ -29,6 +29,7 @@
 		if (path === '/account') return [{ label: 'Account' }];
 		if (path === '/sites') return [{ label: 'Sites' }];
 		if (path === '/backups') return [{ label: 'Backups' }];
+		if (path === '/databases') return [{ label: 'Databases' }];
 		const site = siteFromPath(path);
 		if (site) {
 			const found = overview.sites.find((s) => s.name.toLowerCase() === site.toLowerCase());

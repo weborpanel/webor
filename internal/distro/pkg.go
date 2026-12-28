@@ -45,15 +45,35 @@ func InstallPackages(pkgs ...string) error {
 	switch mgr {
 	case "apt-get":
 		cmds := [][]string{
-			{"apt-get", "update", "-qq"},
-			append([]string{"apt-get", "install", "-y"}, pkgs...),
+			pkgCommand([]string{"apt-get", "update", "-qq"}),
+			pkgCommand(append([]string{"apt-get", "install", "-y"}, pkgs...)),
 		}
 		return RunCommands(cmds)
 	case "dnf", "yum":
-		return RunCommands([][]string{append([]string{mgr, "install", "-y"}, pkgs...)})
+		return RunCommands([][]string{pkgCommand(append([]string{mgr, "install", "-y"}, pkgs...))})
 	default:
 		return fmt.Errorf("no apt-get/dnf/yum found (need Debian/Ubuntu or AlmaLinux/RHEL)")
 	}
+}
+
+// pkgCommand runs a package manager in a transient systemd unit when possible:
+// webor-helper.service sets ProtectSystem=true, so /usr is read-only inside it
+// and apt/dnf would fail to unpack anything.
+func pkgCommand(args []string) []string {
+	if os.Geteuid() != 0 {
+		return args
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return args
+	}
+	run, err := exec.LookPath("systemd-run")
+	if err != nil {
+		return args
+	}
+	return append([]string{
+		run, "--quiet", "--wait", "--pipe", "--collect", "--service-type=exec",
+		"--setenv=DEBIAN_FRONTEND=noninteractive", "--",
+	}, args...)
 }
 
 // TryInstallPackages tries each package set until one succeeds.

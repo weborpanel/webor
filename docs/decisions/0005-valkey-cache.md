@@ -8,7 +8,7 @@ Native apps need a cache without Docker. Dedicated Valkey per site is heavy for 
 
 ## Decision
 
-1. One shared Valkey (or Redis) instance on the host, installed by an operator as root (`apt install valkey`, or `dnf install redis` on Alma/RHEL). The panel does not package-install Valkey via approvals; Attach fails with install instructions until the service is present and active.
+1. One shared Valkey (or Redis) instance on the host, installed as root: either over SSH (`apt install valkey`, or `dnf install redis` on Alma/RHEL) or from the panel's Databases page, whose Install button opens an `InstallValkey` approval that root confirms with `wbr approve <id>`. Attach never installs; it fails with install instructions until the service is present and active.
 2. Parent sites attach with `cache: valkey`. Children inherit credentials; they cannot declare `cache`.
 3. Per-site ACL user = `sites.Username(parent)` with key pattern `username:*`, password rotatable, shown once on create/rotate.
 4. Secrets at `state/secrets/<domain>.valkey.json`.
