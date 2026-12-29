@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 
 	"github.com/weborpanel/webor/internal/manifest"
 	"github.com/weborpanel/webor/internal/nodebuild"
@@ -184,15 +185,17 @@ func runSecrets(args []string) int {
 		fmt.Fprintln(os.Stderr, "not logged in")
 		return exitLogin
 	}
-	fmt.Fprintf(os.Stderr, "Value for %s: ", args[1])
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err != io.EOF {
+	value, err := readSecretValue(args[1])
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	value := strings.TrimRight(line, "\r\n")
 	if value == "" {
 		fmt.Fprintln(os.Stderr, "value is required")
+		return exitInvalid
+	}
+	if strings.ContainsAny(value, "\r\n") {
+		fmt.Fprintln(os.Stderr, "value must be one line; upload multi-line credentials with: weborc secrets put-file NAME PATH --env KEY")
 		return exitInvalid
 	}
 	file, err := readManifest("webor.yaml")
@@ -209,6 +212,23 @@ func runSecrets(args []string) int {
 	}
 	fmt.Println("secret stored")
 	return 0
+}
+
+// readSecretValue prompts without echo on a terminal, or reads a piped value
+// (one trailing newline is dropped) so scripts can run `... | weborc secrets set KEY`.
+func readSecretValue(key string) (string, error) {
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		fmt.Fprintf(os.Stderr, "Value for %s (input hidden): ", key)
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		return string(b), err
+	}
+	b, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
 }
 
 func runSecretPutFile(args []string) int {

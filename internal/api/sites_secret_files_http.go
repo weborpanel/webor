@@ -73,22 +73,30 @@ func (s *Server) handlePutSecretFile(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 400, "file is too large or unreadable")
 		return
 	}
+	envKey := strings.TrimSpace(r.URL.Query().Get("env"))
+	auditArgs := map[string]any{"file": file}
+	if envKey != "" {
+		auditArgs["env"] = envKey
+	}
 	if err := secretfiles.Put(s.stateDir(), name, file, data); err != nil {
+		s.auditSecret(r, "SecretFileUpload", name, auditArgs, err)
 		s.writeErr(w, 400, err.Error())
 		return
 	}
 	if err := s.materializeSecretFiles(name); err != nil {
+		s.auditSecret(r, "SecretFileUpload", name, auditArgs, err)
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	envKey := strings.TrimSpace(r.URL.Query().Get("env"))
 	path := secretfiles.RuntimePath(name, file)
 	if envKey != "" {
 		if err := s.writeEnvValue(name, envKey, path); err != nil {
+			s.auditSecret(r, "SecretFileUpload", name, auditArgs, err)
 			s.writeErr(w, envWriteStatus(err), err.Error())
 			return
 		}
 	}
+	s.auditSecret(r, "SecretFileUpload", name, auditArgs, nil)
 	s.writeJSON(w, 200, map[string]any{"ok": true, "name": file, "path": path, "env": envKey})
 }
 
@@ -119,11 +127,12 @@ func (s *Server) handleDeleteSecretFile(w http.ResponseWriter, r *http.Request) 
 		s.writeErr(w, 400, err.Error())
 		return
 	}
-	if err := s.materializeSecretFiles(name); err != nil {
-		s.writeErr(w, 500, err.Error())
-		return
+	err = s.materializeSecretFiles(name)
+	if err == nil {
+		err = s.applySiteEnv(name)
 	}
-	if err := s.applySiteEnv(name); err != nil {
+	s.auditSecret(r, "SecretFileDelete", name, map[string]any{"file": file}, err)
+	if err != nil {
 		s.writeErr(w, 500, err.Error())
 		return
 	}

@@ -808,7 +808,10 @@ func (s *Server) handleSetSecret(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, 400, map[string]any{"ok": false, "code": 2, "error": "key and value are required"})
 		return
 	}
-	if err := s.writeEnvValue(name, strings.TrimSpace(body.Key), body.Value); err != nil {
+	key := strings.TrimSpace(body.Key)
+	err := s.writeEnvValue(name, key, body.Value)
+	s.auditSecret(r, "SecretSet", name, map[string]any{"key": key}, err)
+	if err != nil {
 		s.writeJSON(w, envWriteStatus(err), map[string]any{"ok": false, "code": 2, "error": err.Error()})
 		return
 	}

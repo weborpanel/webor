@@ -89,6 +89,7 @@ func TestEnvListHidesValuesAndRevealReturnsOne(t *testing.T) {
 		t.Fatalf("injected: %+v", out)
 	}
 
+	stepUp(t, ts, sess)
 	status, out, raw = envReq(t, ts, "GET", "/api/sites/example.com/env/GO_API_URL", sess, nil)
 	if status != 200 || out["value"] != "https://api.example.com" {
 		t.Fatalf("reveal: %d %+v", status, out)
@@ -119,6 +120,7 @@ func TestEnvPutReplacesAndDeleteRemoves(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("replace: %d", status)
 	}
+	stepUp(t, ts, sess)
 	status, out, _ := envReq(t, ts, "GET", "/api/sites/example.com/env/SESSION_SECRET", sess, nil)
 	if status != 200 || out["value"] != "second" {
 		t.Fatalf("replaced: %d %+v", status, out)
@@ -136,6 +138,106 @@ func TestEnvPutReplacesAndDeleteRemoves(t *testing.T) {
 	keys, _ := out["keys"].([]any)
 	if status != 200 || len(keys) != 0 {
 		t.Fatalf("list after delete: %d %+v", status, out)
+	}
+}
+
+func stepUp(t *testing.T, ts *httptest.Server, sess string) {
+	t.Helper()
+	if status, out, _ := envReq(t, ts, "POST", "/api/auth/step-up", sess, map[string]any{"secret": "correct-horse"}); status != 200 {
+		t.Fatalf("step-up: %d %+v", status, out)
+	}
+}
+
+func TestEnvRevealNeedsStepUp(t *testing.T) {
+	ts, _, sess, _ := setupEnvSite(t)
+	defer ts.Close()
+	if status, _, _ := envReq(t, ts, "PUT", "/api/sites/example.com/env/API_KEY", sess, map[string]any{"value": "sk-live-123"}); status != 200 {
+		t.Fatalf("put: %d", status)
+	}
+
+	status, out, raw := envReq(t, ts, "GET", "/api/sites/example.com/env/API_KEY", sess, nil)
+	if status != 403 || out["code"] != "step_up_required" || out["method"] != "password" {
+		t.Fatalf("reveal before step-up: %d %+v", status, out)
+	}
+	if strings.Contains(raw, "sk-live-123") {
+		t.Fatalf("leaked before step-up: %s", raw)
+	}
+
+	status, out, _ = envReq(t, ts, "GET", "/api/auth/step-up", sess, nil)
+	if status != 200 || out["active"] != false || out["method"] != "password" {
+		t.Fatalf("status before: %d %+v", status, out)
+	}
+	if status, _, _ := envReq(t, ts, "POST", "/api/auth/step-up", sess, map[string]any{"secret": "wrong"}); status != 403 {
+		t.Fatalf("wrong password accepted: %d", status)
+	}
+	if status, _, _ := envReq(t, ts, "GET", "/api/sites/example.com/env/API_KEY", sess, nil); status != 403 {
+		t.Fatalf("reveal after wrong password: %d", status)
+	}
+
+	stepUp(t, ts, sess)
+	status, out, _ = envReq(t, ts, "GET", "/api/auth/step-up", sess, nil)
+	if status != 200 || out["active"] != true {
+		t.Fatalf("status after: %d %+v", status, out)
+	}
+	status, out, _ = envReq(t, ts, "GET", "/api/sites/example.com/env/API_KEY", sess, nil)
+	if status != 200 || out["value"] != "sk-live-123" {
+		t.Fatalf("reveal after step-up: %d %+v", status, out)
+	}
+}
+
+func TestStepUpIsPerSession(t *testing.T) {
+	ts, acct, sess, _ := setupEnvSite(t)
+	defer ts.Close()
+	if status, _, _ := envReq(t, ts, "PUT", "/api/sites/example.com/env/API_KEY", sess, map[string]any{"value": "v"}); status != 200 {
+		t.Fatalf("put: %d", status)
+	}
+	stepUp(t, ts, sess)
+	other, _, err := acct.CreateSession("127.0.0.1", "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := envReq(t, ts, "GET", "/api/sites/example.com/env/API_KEY", other, nil); status != 403 {
+		t.Fatalf("other session reused step-up: %d", status)
+	}
+}
+
+func TestSecretEventsAudited(t *testing.T) {
+	ts, acct, sess, _ := setupEnvSite(t)
+	defer ts.Close()
+	const value = "super-secret-value-42"
+	if status, _, _ := envReq(t, ts, "PUT", "/api/sites/example.com/env/DB_PASS", sess, map[string]any{"value": value}); status != 200 {
+		t.Fatalf("put: %d", status)
+	}
+	stepUp(t, ts, sess)
+	if status, _, _ := envReq(t, ts, "GET", "/api/sites/example.com/env/DB_PASS", sess, nil); status != 200 {
+		t.Fatalf("reveal: %d", status)
+	}
+	if status, _, _ := envReq(t, ts, "DELETE", "/api/sites/example.com/env/DB_PASS", sess, nil); status != 200 {
+		t.Fatalf("delete: %d", status)
+	}
+
+	rows, err := acct.DB.Query(`SELECT actor, operation, args_json, result FROM audit_events ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ops []string
+	for rows.Next() {
+		var actor, op, args, result string
+		if err := rows.Scan(&actor, &op, &args, &result); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(args, value) || strings.Contains(result, value) {
+			t.Fatalf("audit leaked the value: %s %s %s", op, args, result)
+		}
+		if strings.HasPrefix(op, "Secret") && (!strings.Contains(args, `"key":"DB_PASS"`) || !strings.Contains(args, `"site":"example.com"`) || actor != "panel") {
+			t.Fatalf("audit row: %s %s %s", actor, op, args)
+		}
+		ops = append(ops, op)
+	}
+	got := strings.Join(ops, ",")
+	if !strings.Contains(got, "SecretSet,StepUp,SecretReveal,SecretDelete") {
+		t.Fatalf("audit ops: %s", got)
 	}
 }
 

@@ -65,6 +65,9 @@ type Server struct {
 
 	engineMu       sync.Mutex
 	engineInstalls map[string]*engineInstallState
+
+	stepUpMu sync.Mutex
+	stepUps  map[string]time.Time
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
@@ -87,6 +90,8 @@ func (s *Server) MountAuth(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/me", s.handleMe)
 	mux.HandleFunc("POST /api/auth/totp/begin", s.handleTOTPBegin)
 	mux.HandleFunc("POST /api/auth/totp/confirm", s.handleTOTPConfirm)
+	mux.HandleFunc("GET /api/auth/step-up", s.handleStepUpStatus)
+	mux.HandleFunc("POST /api/auth/step-up", s.handleStepUp)
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +181,9 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, tok string) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if sess := s.sessionOK(r); sess != nil {
+		s.clearStepUp(sess.ID)
+	}
 	if c, err := r.Cookie(auth.SessionCookie); err == nil {
 		_ = s.Account.DeleteSessionByToken(c.Value)
 	}

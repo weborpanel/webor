@@ -58,6 +58,8 @@ Date: 2026-11-24. Scope: public beta of the native VPS panel (`webor`, `webor-he
 | Login rate limit + optional TOTP; `wbr recover` for lockout | Done |
 | Hash-chained `audit_events` | Done |
 | Secrets not in `config.yaml` | Done |
+| Revealing a site env value needs a fresh password (or TOTP when enrolled) per session, valid 5 minutes | Done |
+| Secret set/delete/reveal and secret-file upload/delete audited by key or file name, never value | Done |
 
 ## Abuse cases and residual risk
 
@@ -69,6 +71,7 @@ Date: 2026-11-24. Scope: public beta of the native VPS panel (`webor`, `webor-he
 | Site user breakout | Contained by user + unit sandbox | Kernel / container-escape class bugs; Podman path not in beta |
 | Delete site + data without console | Blocked pending `wbr approve` | Social engineering of the operator at the console |
 | Restore backup / forget snapshots | Approval required | Stolen restic password + S3 access restores elsewhere |
+| Stolen panel session reads site secrets | Reveal asks for the password, or the authenticator code when TOTP is on; each reveal is audited | Values are plaintext on disk (0600, panel user); panel RCE or root reads them, and anyone who can deploy can read them from the app |
 | Download backup file / snapshot | Routine for a signed-in admin; always encrypted to a user-chosen password (min 8 chars), never stored | Stolen session can download everything; offline guessing against weak file passwords |
 | Restore from uploaded backup file | Helper decrypts into root-owned staging (paths confined, symlinks created last); restore needs `wbr approve` bound to token + sites | Approving a file from an untrusted source imports its SQL dumps as the DB superuser |
 | Self-update (`ApplyUpdate` / replace `/usr/local/bin/webor*`) | UI only requests approval; root `wbr update` / helper consume applies | Compromised panel cannot replace binaries without console approve |

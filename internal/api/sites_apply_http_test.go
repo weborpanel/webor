@@ -49,6 +49,7 @@ func newApplyServer(t *testing.T) (*httptest.Server, *auth.Account, string, stri
 	cfgPath := filepath.Join(dir, "config.yaml")
 	srv := &api.Server{Account: acct, ConfigPath: cfgPath, StateDir: dir}
 	mux := http.NewServeMux()
+	srv.MountAuth(mux)
 	srv.MountSites(mux)
 	srv.MountCLI(mux)
 	return httptest.NewServer(mux), acct, sess, cfgPath

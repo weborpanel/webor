@@ -111,6 +111,19 @@ func (s *Server) handleRevealEnv(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 400, "invalid env key")
 		return
 	}
+	sess := s.sessionOK(r)
+	if sess == nil {
+		s.writeErr(w, 403, "reveal secret values from the panel")
+		return
+	}
+	if _, unlocked := s.stepUpUntil(sess.ID); !unlocked {
+		method, _ := s.Account.StepUpMethod()
+		s.writeJSON(w, 403, map[string]any{
+			"ok": false, "code": "step_up_required", "method": method,
+			"error": "confirm it's you to reveal secret values",
+		})
+		return
+	}
 	ok, err := s.siteExists(name)
 	if err != nil {
 		s.writeErr(w, 500, err.Error())
@@ -130,7 +143,17 @@ func (s *Server) handleRevealEnv(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 404, "env key not found")
 		return
 	}
+	s.auditSecret(r, "SecretReveal", name, map[string]any{"key": key}, nil)
 	s.writeJSON(w, 200, map[string]any{"ok": true, "name": key, "value": val})
+}
+
+// auditSecret records a secret event by key or file name. Values never reach the log.
+func (s *Server) auditSecret(r *http.Request, op, site string, args map[string]any, err error) {
+	result := "ok"
+	if err != nil {
+		result = err.Error()
+	}
+	s.auditFS(r, op, site, args, result)
 }
 
 func (s *Server) handlePutEnv(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +169,9 @@ func (s *Server) handlePutEnv(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, 400, "invalid json")
 		return
 	}
-	if err := s.writeEnvValue(name, key, body.Value); err != nil {
+	err := s.writeEnvValue(name, key, body.Value)
+	s.auditSecret(r, "SecretSet", name, map[string]any{"key": key}, err)
+	if err != nil {
 		s.writeErr(w, envWriteStatus(err), err.Error())
 		return
 	}
@@ -189,10 +214,13 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request) {
 		next[k] = values[k]
 	}
 	if err := writeEnvFile(s.secretPath(name), orderWithout(order, key), next); err != nil {
+		s.auditSecret(r, "SecretDelete", name, map[string]any{"key": key}, err)
 		s.writeErr(w, 500, err.Error())
 		return
 	}
-	if err := s.applySiteEnv(name); err != nil {
+	err = s.applySiteEnv(name)
+	s.auditSecret(r, "SecretDelete", name, map[string]any{"key": key}, err)
+	if err != nil {
 		s.writeErr(w, 500, err.Error())
 		return
 	}

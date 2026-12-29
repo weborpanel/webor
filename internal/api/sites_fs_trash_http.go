@@ -136,13 +136,21 @@ func (s *Server) auditActor(r *http.Request) string {
 
 // auditFS records a file-manager event (best effort).
 func (s *Server) auditFS(r *http.Request, op, site string, args map[string]any, result string) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	args["site"] = site
+	s.auditEvent(r, op, args, result)
+}
+
+// auditEvent appends to the hash-chained audit log (best effort).
+func (s *Server) auditEvent(r *http.Request, op string, args map[string]any, result string) {
 	if s.Account == nil || s.Account.DB == nil {
 		return
 	}
 	if args == nil {
 		args = map[string]any{}
 	}
-	args["site"] = site
 	_ = (&audit.Logger{DB: s.Account.DB}).Append(s.auditActor(r), op, args, result)
 }
 

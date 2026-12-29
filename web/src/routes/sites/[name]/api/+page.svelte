@@ -10,6 +10,7 @@
 	import ApiSetupWizard from '#lib/components/ApiSetupWizard.svelte';
 	import ApiLogPanel from '#lib/components/ApiLogPanel.svelte';
 	import CopyField from '#lib/components/CopyField.svelte';
+	import StepUpDialog, { type StepUpMethod } from '#lib/components/StepUpDialog.svelte';
 	import { getSite } from '#lib/site/context.svelte.ts';
 	import { request, errorMessage } from '#lib/api.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
@@ -96,6 +97,9 @@
 	let envLoaded = $state(false);
 	let envRevealed = $state.raw<Record<string, string>>({});
 	let envRevealBusy = $state('');
+	let stepUpOpen = $state(false);
+	let stepUpMethod = $state<StepUpMethod>('password');
+	let stepUpKey = '';
 	let envReplaceKey = $state('');
 	let envReplaceValue = $state('');
 	let envNewKey = $state('');
@@ -449,9 +453,15 @@
 	async function revealEnv(key: string) {
 		envRevealBusy = key;
 		try {
-			const r = await request<{ name?: string; value?: string }>(
+			const r = await request<{ name?: string; value?: string; code?: string; method?: StepUpMethod }>(
 				site.path(`/env/${encodeURIComponent(key)}`)
 			);
+			if (r.status === 403 && r.data.code === 'step_up_required') {
+				stepUpMethod = r.data.method === 'totp' ? 'totp' : 'password';
+				stepUpKey = key;
+				stepUpOpen = true;
+				return;
+			}
 			if (!r.ok) {
 				toasts.error(r.data.error || 'Could not reveal value');
 				return;
@@ -462,6 +472,12 @@
 		} finally {
 			envRevealBusy = '';
 		}
+	}
+
+	function onStepUpConfirmed() {
+		const key = stepUpKey;
+		stepUpKey = '';
+		if (key) void revealEnv(key);
 	}
 
 	function hideEnv(key: string) {
@@ -1628,6 +1644,8 @@
 		{/if}
 	</Card>
 {/if}
+
+<StepUpDialog bind:open={stepUpOpen} method={stepUpMethod} onconfirmed={onStepUpConfirmed} />
 
 <style>
 	.card-hint {
