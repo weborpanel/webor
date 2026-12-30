@@ -56,22 +56,24 @@ See [dns-https.md](dns-https.md).
 | Cron / Node app `status=203/EXEC` or `Permission denied` on `/var/lib/webor/runtimes/node/…` | State dir not traversable (`0750`/`0770`), or SELinux `var_lib_t` on the binary | `sudo chmod 755 /var/lib/webor`; on Enforcing also `sudo chcon -R -t bin_t /var/lib/webor/runtimes/node/*/bin`. Fixed in ≥0.1.0-beta.2 (helper no longer re-locks the state dir on restart) |
 | App/API `connect ENOENT/EACCES …/site-manage.sock` | Stale unit path, or panel sock not listening | ≥0.1.0-beta.50: sock is `/run/webor/panel/site-manage.sock`; rewrite site units; `ls /run/webor/panel/site-manage.sock` |
 | Backend `226/NAMESPACE` on site-manage path | `ReadWritePaths` pointed at a missing sock file | Use dir `/run/webor/panel` in site `ReadWritePaths` (beta.50+); rewrite/restart the backend |
-| Delete site with data stuck pending | Approval not consumed | On the VPS: `sudo wbr approvals` then `sudo wbr approve <id>` |
+| Delete site with data stuck pending | Approval not consumed | On the VPS: `sudo wbr approve` to pick from the list, or `sudo wbr approve <id>` |
 
 ## Databases and cache
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Add Postgres/MariaDB asks for install | Server packages not present | Run the distro commands shown in the panel as root, or approve the helper install request with `sudo wbr approve <id>` |
-| Password lost | Shown once at create/rotate | Rotate from the panel; update app secrets |
-| Cache attach fails | Valkey/Redis not installed or not running | Install per panel hint; check `systemctl status valkey` / `redis` |
+| Add Postgres/MariaDB asks for install | Server packages not present | **Databases** → Install, then `sudo wbr approve` |
+| Database browser password | Used only by the panel browser | Rotate from the site Databases page; update app env if you pasted a password URL |
+| Cache attach fails | Valkey/Redis not installed or not running | **Databases** → Install Valkey and approve; check `systemctl status valkey` / `redis` |
 
 ## Backups
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Configure / run fails | Missing `restic`, bad S3 creds, or wrong endpoint | `apt install restic` or `dnf install epel-release restic`; verify bucket/region/keys |
-| Restore pending | Destructive op needs console approval | `sudo wbr approve <id>` |
+| S3 configure / run fails | Missing `restic`, bad S3 creds, or wrong endpoint | `apt install restic` or `dnf install epel-release restic`; verify bucket/region/keys |
+| Download or restore fails with a password error | Wrong password, or the file is not a Webor backup | Use the password chosen when the file was downloaded. Open a copy with `age -d` only if you need the inner archive |
+| Restore shows no sites | S3 is not configured, or the snapshot has no sites | Use **Restore from file**, or take a backup after the sites exist |
+| Restore pending | Destructive op needs console approval | `sudo wbr approve` |
 | After restore, routes wrong | Rare reconcile miss | `sudo systemctl reload webor-caddy` or restart panel; Webor normally reloads Caddy and re-ensures units after restore |
 
 ## Upgrades
@@ -127,7 +129,7 @@ If the UI looks stale, hard-refresh the browser. Version appears in the panel si
 | Need | Command |
 | --- | --- |
 | Reset admin / unlock after lockout | `sudo wbr recover` (follow prompts; TOTP re-enroll if used) |
-| Pending approvals | `sudo wbr approvals` / `sudo wbr approve <id>` |
+| Pending approvals | `sudo wbr approve` (pick from the list) or `sudo wbr approve <id>` |
 | Config sanity | Inspect `/etc/webor/config.yaml`; see [config-reference.md](config-reference.md) |
 
 ## Still stuck

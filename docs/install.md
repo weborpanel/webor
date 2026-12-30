@@ -37,11 +37,14 @@ First boot prints a one-time setup token. Open the panel URL (high port until yo
 3. **Sites:** create a domain (always file-based). Use the post-create setup wizard for Static, Static+API, or SSR. **Files** browses `public/` — upload, multi-select copy/cut/paste/move, extract zip/tar, edit text, preview images. SQLite lives under `data/`, not in Files. **Serving paths** attaches HTTP processes (`/api`, `/`, …). Legacy `type: app` sites still use **Deploy**.
 4. **DNS:** point A/AAAA at the VPS; use the site DNS checklist until it is green.
 5. **HTTPS:** on a real VPS, run the panel **without** `-disable-https` and with `-expected-a <public-ip>`. When DNS is green, click **Enable HTTPS** on the site page.
-6. **Database:** sqlite adds immediately. For Postgres/MariaDB, install the server as root first (panel shows distro-specific commands: `apt` on Debian/Ubuntu, `dnf` on Alma/RHEL), then Add and approve with `sudo wbr approve <id>`. Password is shown once.
-7. **Cache:** install Valkey or Redis as root (panel hint), then parent site → Cache → Attach. Password shown once; keys under `wbr_<slug>:`.
+6. **Database:** sqlite adds immediately. For Postgres/MariaDB, open **Databases**, click **Install** if the engine is missing, and approve with `sudo wbr approve` (or `sudo wbr approve <id>`). Then add the database on the site and approve again. You can still install the packages by hand (`apt` on Debian/Ubuntu, `dnf` on Alma/RHEL).
+7. **Cache:** on **Databases**, install Valkey if needed and approve, then parent site → Cache → Attach. Keys use the prefix `wbr_<slug>:`.
 8. **Serving paths:** site → **Serving paths** → Add path (or setup wizard). Deploy a binary/Node bundle that binds to `PORT`/`HOST` (Webor injects them — you never pick a port). Use `/api` beside `public/`, or `/` for SSR (warns that `public/` will not be served). `weborc apply` can create a `runtime: binary` route from `webor.yaml`. Optional extra paths (e.g. `/ws`) and WebSocket toggle are panel-only.
 9. **Crons / Processes:** site → **Crons** (one-shot seed/migrate + optional schedule) or **Processes** (background queues). Artifacts land in `crons/<name>/` and `processes/<name>/` (not under `public/`). Needs systemd; `wbr doctor` checks `timers.target` for scheduled cron.
-10. **Backups:** install restic as root (`apt install restic` or `dnf install epel-release restic`). Panel → **Backups** → configure S3-compatible bucket + password. Run a full snapshot or set a schedule; restore picks sites from a snapshot (requires `sudo wbr approve`). After restore, Webor reloads Caddy and re-ensures app/backend units so HTTPS and routes match the restored config.
+10. **Backups:** Panel → **Backups**.
+    - **Without S3:** **Download backup file**, choose a password (at least 8 characters; Webor does not store it). The file is `.tar.gz.age`. To move sites, install Webor on the new VPS, install the database engines those sites use, then **Restore from file**, enter the password, pick the sites, and approve with `sudo wbr approve`.
+    - **With S3:** install restic as root (`apt install restic` or `dnf install epel-release restic`), then configure the bucket. Snapshots can be scheduled. Downloads from a snapshot also ask for a password. Restore picks sites from a snapshot and needs `sudo wbr approve`.
+    After a restore, Webor reloads Caddy and re-ensures app units so HTTPS and routes match the restored config.
 
 ## Lab (VirtualBox)
 

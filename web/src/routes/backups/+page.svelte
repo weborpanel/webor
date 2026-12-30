@@ -147,6 +147,7 @@
 
 	let showForm = $derived(!settings?.configured || editing);
 	let canDownloadSelected = $derived(listedSites().length > 0 || includePanel);
+	let downloadWhole = $derived(!canDownloadSelected);
 
 	function inferProvider(raw: string): StorageProvider {
 		const ep = raw.toLowerCase();
@@ -211,17 +212,57 @@
 		if (next === 'r2' && endpoint.toLowerCase().includes('amazonaws.com')) endpoint = '';
 	}
 
+	function snapId(s: Snapshot): string {
+		return s.id || s.short_id || '';
+	}
+
+	function newestFirst(list: Snapshot[]): Snapshot[] {
+		return [...list].sort((a, b) => {
+			const ta = a.time ? Date.parse(a.time) : 0;
+			const tb = b.time ? Date.parse(b.time) : 0;
+			return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+		});
+	}
+
+	function formatSnapTime(iso?: string): string {
+		if (!iso) return 'Unknown time';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return iso;
+		return d.toLocaleString(undefined, {
+			timeZone: timezone || undefined,
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric',
+			hour: 'numeric',
+			minute: '2-digit'
+		});
+	}
+
 	async function loadSnapshots() {
 		loadingSnapshots = true;
 		try {
 			const sn = await request<{ snapshots?: Snapshot[] }>('/api/backup/snapshots');
-			if (sn.ok) snapshots = sn.data.snapshots ?? [];
-			else snapshots = [];
+			snapshots = sn.ok ? newestFirst(sn.data.snapshots ?? []) : [];
 		} catch {
 			snapshots = [];
 		} finally {
 			loadingSnapshots = false;
 		}
+		const stillThere = snapshots.some((s) => snapId(s) === selectedSnap);
+		if (!stillThere) {
+			selectedSnap = snapshots[0] ? snapId(snapshots[0]) : '';
+			if (selectedSnap) await onSnapshotChange();
+			else {
+				selectedSites = [];
+				manualSites = '';
+			}
+		}
+	}
+
+	function pickSnapshot(id: string) {
+		if (selectedSnap === id) return;
+		selectedSnap = id;
+		void onSnapshotChange();
 	}
 
 	async function onSnapshotChange() {
@@ -651,7 +692,7 @@
 
 <PageHeader
 	title="Backups"
-	subtitle="Full-system restic snapshots to your S3-compatible bucket. Download a snapshot or restore selected sites."
+	subtitle="Restore sites from an S3 snapshot or a backup file. Downloads are password-protected."
 />
 
 {#if approval.active}
@@ -874,7 +915,7 @@
 				{/if}
 			</Card>
 
-			<Card title="Restore from S3" description="Pick a snapshot, then choose sites. Requires root approval.">
+			<Card title="Restore from S3" description="Newest snapshot first. Choose sites, then restore. Requires root approval.">
 				{#if loadingSnapshots}
 					<Skeleton lines={4} />
 				{:else if !snapshots.length}
@@ -886,20 +927,29 @@
 							: 'Configure S3 storage, or use Restore from file below.'}
 					/>
 				{:else}
-					<label class="wbr-field">
-						<span>Snapshot</span>
-						<select bind:value={selectedSnap} onchange={onSnapshotChange}>
-							<option value="">Choose…</option>
-							{#each snapshots as s (s.id || s.short_id)}
-								<option value={s.id || s.short_id}>
-									{(s.short_id || s.id?.slice(0, 8) || '?') +
-										' — ' +
-										(s.time ? new Date(s.time).toLocaleString() : '') +
-										(s.hostname ? ` (${s.hostname})` : '')}
-								</option>
+					<div class="snap-pick">
+						<span class="snap-label" id="snap-list-label">Snapshot</span>
+						<div class="snap-list" role="listbox" aria-labelledby="snap-list-label">
+							{#each snapshots as s, i (snapId(s))}
+								<button
+									type="button"
+									class="snap-row"
+									class:active={selectedSnap === snapId(s)}
+									role="option"
+									aria-selected={selectedSnap === snapId(s)}
+									onclick={() => pickSnapshot(snapId(s))}
+								>
+									<span class="snap-when">
+										{formatSnapTime(s.time)}
+										{#if i === 0}<small>Latest</small>{/if}
+									</span>
+									<span class="snap-meta">
+										{s.short_id || s.id?.slice(0, 8) || '?'}{#if s.hostname} · {s.hostname}{/if}
+									</span>
+								</button>
 							{/each}
-						</select>
-					</label>
+						</div>
+					</div>
 					{#if loadingSites}
 						<p class="hint">Loading sites…</p>
 					{:else if activeSites.length}
@@ -940,32 +990,35 @@
 						<span>Include panel state (SQLite)</span>
 					</label>
 					<label class="wbr-field">
-						<span>Download password</span>
+						<span>File password</span>
 						<input type="password" bind:value={downloadPassword} autocomplete="new-password" />
-						<span class="hint">Downloads are encrypted. You need this password to restore the file; Webor does not keep it.</span>
+						<span class="hint">The download is encrypted with this password. Webor does not keep it.</span>
 					</label>
 					<div class="form-actions">
 						<button class="wbr-btn" type="button" disabled={restoring || downloading !== '' || !selectedSnap} onclick={startRestore}>
-							<Icon name="download" size={15} />
 							{restoring ? 'Restoring…' : 'Restore selected'}
 						</button>
 						<button
 							class="wbr-btn wbr-btn-ghost"
 							type="button"
-							disabled={downloading !== '' || restoring || !selectedSnap || !canDownloadSelected}
-							onclick={() => downloadArchive(false)}
-						>
-							{downloading === 'selected' ? 'Preparing archive…' : 'Download selected'}
-						</button>
-						<button
-							class="wbr-btn wbr-btn-ghost"
-							type="button"
 							disabled={downloading !== '' || restoring || !selectedSnap}
-							onclick={() => downloadArchive(true)}
+							onclick={() => downloadArchive(downloadWhole)}
 						>
-							{downloading === 'all' ? 'Preparing archive…' : 'Download snapshot'}
+							<Icon name="download" size={15} />
+							{#if downloading}
+								Preparing archive…
+							{:else if downloadWhole}
+								Download snapshot
+							{:else}
+								Download selected
+							{/if}
 						</button>
 					</div>
+					<p class="hint">
+						{downloadWhole
+							? 'No sites checked, so the download is the whole snapshot. Check sites to download only those.'
+							: 'The download includes the checked sites' + (includePanel ? ' and panel state.' : '.')}
+					</p>
 				{/if}
 			</Card>
 		</div>
@@ -1265,6 +1318,58 @@
 	}
 	.cron-raw {
 		margin-left: 0.35rem;
+		font-size: 0.78rem;
+		color: var(--muted);
+	}
+	.snap-pick {
+		display: grid;
+		gap: 0.35rem;
+		margin-bottom: 0.75rem;
+	}
+	.snap-label {
+		font-size: 0.82rem;
+		font-weight: 700;
+	}
+	.snap-list {
+		display: grid;
+		gap: 0.3rem;
+		max-height: 14rem;
+		overflow: auto;
+		padding: 0.25rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		background: var(--surface-2, var(--surface));
+	}
+	.snap-row {
+		display: grid;
+		gap: 0.1rem;
+		width: 100%;
+		padding: 0.45rem 0.55rem;
+		border: 0;
+		border-radius: calc(var(--radius) - 2px);
+		background: transparent;
+		color: var(--text);
+		text-align: left;
+		cursor: pointer;
+		font: inherit;
+	}
+	.snap-row:hover {
+		background: var(--surface-3, var(--surface));
+	}
+	.snap-row.active {
+		background: var(--accent-soft, #e8eefc);
+	}
+	.snap-when {
+		font-size: 0.9rem;
+		font-weight: 650;
+	}
+	.snap-when small {
+		margin-left: 0.35rem;
+		font-size: 0.72rem;
+		font-weight: 700;
+		color: var(--accent, #2b3fd6);
+	}
+	.snap-meta {
 		font-size: 0.78rem;
 		color: var(--muted);
 	}
