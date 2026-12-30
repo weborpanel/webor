@@ -148,6 +148,10 @@
 	let showForm = $derived(!settings?.configured || editing);
 	let canDownloadSelected = $derived(listedSites().length > 0 || includePanel);
 	let downloadWhole = $derived(!canDownloadSelected);
+	let backupFolder = $derived.by(() => {
+		const prefix = (settings?.s3?.prefix || '').replace(/^\/+|\/+$/g, '');
+		return prefix ? `${prefix}/webor-restic` : 'webor-restic';
+	});
 
 	function inferProvider(raw: string): StorageProvider {
 		const ep = raw.toLowerCase();
@@ -707,6 +711,7 @@
 			<p class="refresh" role="status">Refreshing…</p>
 		{/if}
 
+		<div class="storage">
 		<Card title="Storage" description="BYO bucket (AWS, R2, MinIO). Credentials are stored on the host, not in config.yaml.">
 			{#if settings && !settings.restic_installed}
 				<div class="warn" role="status">
@@ -823,9 +828,6 @@
 								: 'Encrypts the repository. Required on first configure.'}
 						</span>
 					</label>
-					{#if settings?.repository}
-						<p class="repo"><code>{settings.repository}</code></p>
-					{/if}
 					<div class="form-actions">
 						<button class="wbr-btn" type="submit" disabled={saving}>
 							<Icon name="check" size={15} />
@@ -864,12 +866,10 @@
 								<dd>{settings.s3.region}</dd>
 							</div>
 						{/if}
-						{#if settings.s3?.prefix}
-							<div>
-								<dt>Prefix</dt>
-								<dd>{settings.s3.prefix}</dd>
-							</div>
-						{/if}
+						<div>
+							<dt>Folder</dt>
+							<dd><code>{backupFolder}</code></dd>
+						</div>
 						<div>
 							<dt>Schedule</dt>
 							<dd>
@@ -889,12 +889,6 @@
 							<dt>Include logs</dt>
 							<dd>{settings.include_logs ? 'Yes' : 'No'}</dd>
 						</div>
-						{#if settings.repository}
-							<div class="wide">
-								<dt>Repository</dt>
-								<dd><code>{settings.repository}</code></dd>
-							</div>
-						{/if}
 					</dl>
 					<button class="wbr-btn wbr-btn-ghost" type="button" onclick={startEdit}>
 						<Icon name="pencil" size={15} />
@@ -903,6 +897,7 @@
 				</div>
 			{/if}
 		</Card>
+		</div>
 
 		<div class="stack">
 			<Card title="Run backup" description="Always a full snapshot of this VPS.">
@@ -1022,7 +1017,6 @@
 				{/if}
 			</Card>
 		</div>
-	</div>
 
 	<div class="files">
 		<Card
@@ -1129,6 +1123,7 @@
 			{/if}
 		</Card>
 	</div>
+	</div>
 
 	<section class="logs" aria-labelledby="backup-logs-heading">
 		<div class="logs-head">
@@ -1152,6 +1147,18 @@
 		align-items: start;
 		position: relative;
 	}
+	.storage {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	.stack {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+	}
+	.files {
+		grid-column: 1;
+		grid-row: 2;
+	}
 	.layout.refreshing {
 		opacity: 0.72;
 		pointer-events: none;
@@ -1169,13 +1176,13 @@
 	.stack {
 		display: grid;
 		gap: 1rem;
+		align-content: start;
 	}
 	.files {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+		grid-template-columns: 1fr;
 		gap: 1rem;
-		align-items: start;
-		margin-top: 1rem;
+		align-content: start;
 	}
 	.import-meta {
 		margin: 0;
@@ -1279,12 +1286,6 @@
 		background: var(--surface, #fff);
 		border-radius: calc(var(--radius) - 2px);
 	}
-	.repo {
-		margin: 0;
-		font-size: 0.8rem;
-		word-break: break-all;
-		color: var(--muted);
-	}
 	.summary {
 		display: grid;
 		gap: 0.85rem;
@@ -1299,9 +1300,6 @@
 		grid-template-columns: 1fr 1fr;
 		gap: 0.65rem 1rem;
 		margin: 0;
-	}
-	.facts .wide {
-		grid-column: 1 / -1;
 	}
 	.facts dt {
 		margin: 0;
@@ -1392,6 +1390,12 @@
 	@media (max-width: 960px) {
 		.layout {
 			grid-template-columns: 1fr;
+		}
+		.storage,
+		.stack,
+		.files {
+			grid-column: auto;
+			grid-row: auto;
 		}
 	}
 </style>
