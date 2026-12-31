@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (s *Server) mountEnvRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sites/{name}/env", s.handleListEnv)
+	mux.HandleFunc("PUT /api/sites/{name}/env", s.handlePutEnvBulk)
 	mux.HandleFunc("GET /api/sites/{name}/env/{key}", s.handleRevealEnv)
 	mux.HandleFunc("PUT /api/sites/{name}/env/{key}", s.handlePutEnv)
 	mux.HandleFunc("DELETE /api/sites/{name}/env/{key}", s.handleDeleteEnv)
@@ -154,6 +156,64 @@ func (s *Server) auditSecret(r *http.Request, op, site string, args map[string]a
 		result = err.Error()
 	}
 	s.auditFS(r, op, site, args, result)
+}
+
+func (s *Server) handlePutEnvBulk(w http.ResponseWriter, r *http.Request) {
+	name := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
+	if !s.requireEnvAdmin(w, r, name) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, envPasteMaxBytes+4096)
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			s.writeErr(w, 400, "paste is larger than 64 KiB")
+			return
+		}
+		s.writeErr(w, 400, "invalid json")
+		return
+	}
+	entries, err := parseEnvPaste(body.Content)
+	if err != nil {
+		s.writeErr(w, envWriteStatus(err), err.Error())
+		return
+	}
+	ok, err := s.siteExists(name)
+	if err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	if !ok {
+		s.writeErr(w, 404, "site not found")
+		return
+	}
+	values := make(map[string]string, len(entries))
+	keys := make([]string, 0, len(entries))
+	for _, e := range entries {
+		values[e.Key] = e.Value
+		keys = append(keys, e.Key)
+	}
+	if err := upsertEnvFile(s.secretPath(name), values); err != nil {
+		s.auditEnvPaste(r, name, keys, err)
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	err = s.applySiteEnv(name)
+	s.auditEnvPaste(r, name, keys, err)
+	if err != nil {
+		s.writeErr(w, 500, err.Error())
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"ok": true, "keys": keys})
+}
+
+func (s *Server) auditEnvPaste(r *http.Request, site string, keys []string, err error) {
+	for _, key := range keys {
+		s.auditSecret(r, "SecretSet", site, map[string]any{"key": key}, err)
+	}
 }
 
 func (s *Server) handlePutEnv(w http.ResponseWriter, r *http.Request) {

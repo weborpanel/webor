@@ -17,10 +17,10 @@
 	import { confirmDialog } from '#lib/stores/confirm.svelte.ts';
 	import { overview } from '#lib/stores/overview.svelte.ts';
 	import { formatBytes } from '#lib/format.ts';
+	import { parseEnvPaste, ENV_PASTE_MAX_BYTES, ENV_KEY_RE } from '#lib/envPaste.ts';
 
 	const site = getSite();
 	const MAX_BACKENDS = 8;
-	const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 	const SECRET_MAX_BYTES = 64 * 1024;
 	const SECRET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
@@ -105,6 +105,12 @@
 	let envNewKey = $state('');
 	let envNewValue = $state('');
 	let envBusy = $state(false);
+	let envPasteText = $state('');
+	let envPasteFile = $state<File | null>(null);
+	let envPasteOpen = $state(false);
+	let envPasteFileError = $state('');
+	let envSearch = $state('');
+	let envPasteReadSeq = 0;
 	let secretFiles = $state.raw<SecretFile[]>([]);
 	let secretLoading = $state(false);
 	let secretError = $state('');
@@ -137,6 +143,21 @@
 		return p === '' || p === '/' ? `https://${site.name}` : `https://${site.name}${p}`;
 	});
 	let preferExt = $derived(isNode ? ['.js', '.mjs', '.cjs'] : ([] as string[]));
+	let envPasteVisible = $derived(envKeys.length === 0 || envPasteOpen);
+	let envKeyNameSet = $derived.by(() => new Set(envKeys.map((k) => k.name)));
+	let envPastePreview = $derived.by(() => {
+		if (!envPasteText.trim()) return null;
+		return parseEnvPaste(envPasteText);
+	});
+	let envPasteCanSave = $derived.by(() => {
+		const preview = envPastePreview;
+		return preview?.ok === true && preview.entries.length > 0;
+	});
+	let filteredEnvKeys = $derived.by(() => {
+		const q = envSearch.trim().toLowerCase();
+		if (!q) return envKeys;
+		return envKeys.filter((k) => k.name.toLowerCase().includes(q));
+	});
 	let fsListUrl = $derived(selected?.name ? site.path(`/routes/${selected.name}/fs`) : '');
 	let selectedDir = $derived(selected?.dir || (selected?.name ? `apis/${selected.name}` : 'apis/…'));
 	let selectedWorkDir = $derived.by(() => {
@@ -310,6 +331,75 @@
 		envReplaceKey = '';
 		envReplaceValue = '';
 		envNewValue = '';
+	}
+
+	function clearEnvPaste() {
+		envPasteText = '';
+		envPasteFile = null;
+		envPasteFileError = '';
+	}
+
+	function onEnvPasteFile(file: File | null) {
+		const seq = ++envPasteReadSeq;
+		envPasteFileError = '';
+		if (!file) {
+			envPasteFile = null;
+			return;
+		}
+		if (file.size > ENV_PASTE_MAX_BYTES) {
+			envPasteFile = null;
+			envPasteFileError = 'File is larger than 64 KiB';
+			return;
+		}
+		void file
+			.text()
+			.then((text) => {
+				if (seq !== envPasteReadSeq) return;
+				if (text.length > ENV_PASTE_MAX_BYTES) {
+					envPasteFile = null;
+					envPasteFileError = 'File is larger than 64 KiB';
+					return;
+				}
+				envPasteText = text;
+			})
+			.catch(() => {
+				if (seq !== envPasteReadSeq) return;
+				envPasteFile = null;
+				envPasteFileError = 'Could not read that file';
+			});
+	}
+
+	function toggleEnvPaste() {
+		envPasteOpen = !envPasteOpen;
+	}
+
+	async function saveEnvPaste(e: SubmitEvent) {
+		e.preventDefault();
+		const parsed = parseEnvPaste(envPasteText);
+		if (!parsed.ok || parsed.entries.length === 0) {
+			envPasteFileError = parsed.ok ? 'paste has no variables' : parsed.error;
+			return;
+		}
+		envBusy = true;
+		envPasteFileError = '';
+		try {
+			const r = await request<{ keys?: string[] }>(site.path('/env'), {
+				method: 'PUT',
+				json: { content: envPasteText }
+			});
+			if (!r.ok) {
+				toasts.error(r.data.error || 'Could not save variables');
+				return;
+			}
+			toasts.success('Saved. Running processes restart.');
+			clearEnvPaste();
+			envPasteOpen = false;
+			await loadEnv();
+		} catch (err) {
+			toasts.error(errorMessage(err));
+		} finally {
+			envBusy = false;
+		}
 	}
 
 	async function loadEnv() {
@@ -853,116 +943,209 @@
 			{#if envError}<p class="wbr-error">{envError}</p>{/if}
 			{#if envLoading && !envLoaded}
 				<Skeleton lines={4} />
-			{:else if envKeys.length === 0}
-				<p class="pane-hint">No site variables yet. Add a key below.</p>
 			{:else}
-				<ul class="env-list">
-					{#each envKeys as item (item.name)}
-						<li class="env-row">
-							<div class="env-head">
-								<code class="env-key">{item.name}</code>
-								<div class="env-acts">
-									{#if envRevealed[item.name] == null}
-										<button
-											type="button"
-											class="wbr-btn wbr-btn-ghost sm"
-											disabled={envBusy || envRevealBusy === item.name}
-											onclick={() => void revealEnv(item.name)}
-										>
-											{envRevealBusy === item.name ? 'Revealing…' : 'Reveal'}
-										</button>
-									{:else}
-										<button
-											type="button"
-											class="wbr-btn wbr-btn-ghost sm"
-											disabled={envBusy}
-											onclick={() => hideEnv(item.name)}
-										>
-											Hide
-										</button>
-									{/if}
-									<button
-										type="button"
-										class="wbr-btn wbr-btn-ghost sm"
-										disabled={envBusy}
-										onclick={() => beginReplace(item.name)}
-									>
-										Replace
-									</button>
-									<button
-										type="button"
-										class="wbr-btn-danger sm"
-										disabled={envBusy}
-										onclick={() => void deleteEnv(item.name)}
-									>
-										Delete
-									</button>
-								</div>
-							</div>
-							{#if envRevealed[item.name] != null}
-								<CopyField value={envRevealed[item.name]} />
+				{#if envKeys.length > 0}
+					<button
+						type="button"
+						class="wbr-btn wbr-btn-ghost sm env-paste-toggle"
+						disabled={envBusy}
+						aria-expanded={envPasteVisible}
+						onclick={toggleEnvPaste}
+					>
+						{envPasteOpen ? 'Hide paste' : 'Paste .env'}
+					</button>
+				{/if}
+				{#if envPasteVisible}
+					<form class="env-form env-paste" onsubmit={saveEnvPaste}>
+						<h3 class="env-add-title">Paste .env</h3>
+						<p class="pane-hint">
+							One line per value. Multiline credentials still go through Secret files. SMS template
+							IDs can be pasted as a block. Merge keeps keys that are not in the paste.
+						</p>
+						<label class="wbr-field">
+							<span>Variables</span>
+							<textarea
+								bind:value={envPasteText}
+								rows="8"
+								disabled={envBusy}
+								autocomplete="off"
+								spellcheck="false"
+								autocapitalize="off"
+								placeholder="KEY=value"
+							></textarea>
+						</label>
+						<FileDrop
+							bind:file={envPasteFile}
+							label="Choose a .env file"
+							hint="Optional. Fills the paste box. Up to 64 KiB."
+							accept=".env,text/plain"
+							disabled={envBusy}
+							onselect={onEnvPasteFile}
+						/>
+						{#if envPasteFileError}<p class="wbr-error">{envPasteFileError}</p>{/if}
+						{#if envPastePreview}
+							{#if envPastePreview.ok}
+								<ul class="env-preview">
+									{#each envPastePreview.entries as entry (entry.key)}
+										<li>
+											<code>{entry.key}</code>
+											<span class="env-preview-flag">
+												{envKeyNameSet.has(entry.key) ? 'already set' : 'new'}
+											</span>
+										</li>
+									{/each}
+								</ul>
 							{:else}
-								<code class="env-hidden">••••••••</code>
+								<p class="wbr-error">{envPastePreview.error}</p>
 							{/if}
-							{#if envReplaceKey === item.name}
-								<form class="env-form" onsubmit={saveReplace}>
-									<label class="wbr-field">
-										<span>New value</span>
-										<input
-											type="password"
-											bind:value={envReplaceValue}
-											disabled={envBusy}
-											autocomplete="off"
-											spellcheck="false"
-										/>
-									</label>
-									<div class="env-form-acts">
-										<button class="wbr-btn sm" type="submit" disabled={envBusy || !envReplaceValue}>
-											{envBusy ? 'Saving…' : 'Save'}
-										</button>
-										<button
-											type="button"
-											class="wbr-btn wbr-btn-ghost sm"
-											disabled={envBusy}
-											onclick={cancelReplace}
-										>
-											Cancel
-										</button>
-									</div>
-								</form>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			<form class="env-form add-env" onsubmit={addEnv}>
-				<h3 class="env-add-title">Add variable</h3>
-				<label class="wbr-field">
-					<span>Key</span>
-					<input
-						bind:value={envNewKey}
-						placeholder="DATABASE_URL"
-						disabled={envBusy}
-						autocomplete="off"
-						spellcheck="false"
-					/>
+						{/if}
+						<button class="wbr-btn" type="submit" disabled={envBusy || !envPasteCanSave}>
+							{envBusy ? 'Saving…' : 'Save variables'}
+						</button>
+					</form>
+				{/if}
+				<form class="env-form add-env compact" onsubmit={addEnv}>
+					<h3 class="env-add-title">Add one variable</h3>
+					<div class="env-add-row">
+						<label class="wbr-field">
+							<span>Key</span>
+							<input
+								bind:value={envNewKey}
+								placeholder="DATABASE_URL"
+								disabled={envBusy}
+								autocomplete="off"
+								spellcheck="false"
+							/>
+						</label>
+						<label class="wbr-field">
+							<span>Value</span>
+							<input
+								type="password"
+								bind:value={envNewValue}
+								disabled={envBusy}
+								autocomplete="off"
+								spellcheck="false"
+							/>
+						</label>
+					</div>
 					<span class="hint">Letters, digits, and underscores. Must start with a letter or underscore.</span>
-				</label>
-				<label class="wbr-field">
-					<span>Value</span>
-					<input
-						type="password"
-						bind:value={envNewValue}
-						disabled={envBusy}
-						autocomplete="off"
-						spellcheck="false"
-					/>
-				</label>
-				<button class="wbr-btn" type="submit" disabled={envBusy || !envNewKey.trim() || !envNewValue}>
-					<Icon name="plus" size={15} />
-					{envBusy ? 'Saving…' : 'Add variable'}
-				</button>
-			</form>
+					<button class="wbr-btn sm" type="submit" disabled={envBusy || !envNewKey.trim() || !envNewValue}>
+						<Icon name="plus" size={14} />
+						{envBusy ? 'Saving…' : 'Add variable'}
+					</button>
+				</form>
+				{#if envKeys.length === 0}
+					<p class="pane-hint">No site variables yet. Paste a .env block or add a key above.</p>
+				{:else}
+					<div class="env-toolbar">
+						<p class="pane-hint">
+							{#if envSearch.trim()}
+								{filteredEnvKeys.length} of {envKeys.length} variables
+							{:else}
+								{envKeys.length} {envKeys.length === 1 ? 'variable' : 'variables'}
+							{/if}
+						</p>
+						<label class="wbr-field env-search">
+							<span>Search</span>
+							<input
+								class="wbr-input"
+								type="search"
+								bind:value={envSearch}
+								placeholder="Filter by name"
+								autocomplete="off"
+								spellcheck="false"
+							/>
+						</label>
+					</div>
+					{#if filteredEnvKeys.length === 0}
+						<p class="pane-hint">No variables match that search.</p>
+					{:else}
+						<ul class="env-grid">
+							{#each filteredEnvKeys as item (item.name)}
+								{@const revealed = envRevealed[item.name] != null}
+								{@const replacing = envReplaceKey === item.name}
+								<li class={['env-row', (revealed || replacing) && 'span']}>
+									<div class="env-cell">
+										<div class="env-id">
+											<code class="env-key">{item.name}</code>
+											{#if !revealed}
+												<code class="env-hidden">••••••••</code>
+											{/if}
+										</div>
+										<div class="env-acts">
+											{#if !revealed}
+												<button
+													type="button"
+													class="wbr-btn wbr-btn-ghost sm"
+													disabled={envBusy || envRevealBusy === item.name}
+													onclick={() => void revealEnv(item.name)}
+												>
+													{envRevealBusy === item.name ? 'Revealing…' : 'Reveal'}
+												</button>
+											{:else}
+												<button
+													type="button"
+													class="wbr-btn wbr-btn-ghost sm"
+													disabled={envBusy}
+													onclick={() => hideEnv(item.name)}
+												>
+													Hide
+												</button>
+											{/if}
+											<button
+												type="button"
+												class="wbr-btn wbr-btn-ghost sm"
+												disabled={envBusy}
+												onclick={() => beginReplace(item.name)}
+											>
+												Replace
+											</button>
+											<button
+												type="button"
+												class="wbr-btn-danger sm"
+												disabled={envBusy}
+												onclick={() => void deleteEnv(item.name)}
+											>
+												Delete
+											</button>
+										</div>
+									</div>
+									{#if revealed}
+										<CopyField value={envRevealed[item.name] ?? ''} />
+									{/if}
+									{#if replacing}
+										<form class="env-form" onsubmit={saveReplace}>
+											<label class="wbr-field">
+												<span>New value</span>
+												<input
+													type="password"
+													bind:value={envReplaceValue}
+													disabled={envBusy}
+													autocomplete="off"
+													spellcheck="false"
+												/>
+											</label>
+											<div class="env-form-acts">
+												<button class="wbr-btn sm" type="submit" disabled={envBusy || !envReplaceValue}>
+													{envBusy ? 'Saving…' : 'Save'}
+												</button>
+												<button
+													type="button"
+													class="wbr-btn wbr-btn-ghost sm"
+													disabled={envBusy}
+													onclick={cancelReplace}
+												>
+													Cancel
+												</button>
+											</div>
+										</form>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				{/if}
+			{/if}
 			<section class="secret-files">
 				<h3 class="env-add-title">Secret files</h3>
 				<p class="pane-hint">
@@ -2030,12 +2213,75 @@
 		min-width: 0;
 	}
 
+	.env-paste-toggle {
+		width: fit-content;
+	}
+
+	.env-paste textarea {
+		font-family: var(--mono);
+		font-size: 0.82rem;
+		min-height: 8rem;
+		resize: vertical;
+	}
+
+	.env-preview {
+		list-style: none;
+		margin: 0;
+		padding: 0.45rem 0.55rem;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem 0.65rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface-2, var(--bg-elevated, var(--panel)));
+	}
+
+	.env-preview li {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.35rem;
+		min-width: 0;
+	}
+
+	.env-preview code {
+		overflow-wrap: anywhere;
+		font-size: 0.82rem;
+	}
+
+	.env-preview-flag {
+		font-size: 0.72rem;
+		color: var(--muted);
+	}
+
+	.env-toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 0.55rem;
+	}
+
+	.env-search {
+		flex: 1 1 12rem;
+		max-width: 18rem;
+		font-weight: 500;
+	}
+
 	.env-list {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
 		gap: 0.75rem;
+	}
+
+	.env-grid {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+		gap: 0.45rem;
 	}
 
 	.env-row {
@@ -2045,6 +2291,32 @@
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
 		min-width: 0;
+	}
+
+	.env-grid .env-row {
+		gap: 0.35rem;
+		padding: 0.45rem 0.55rem;
+	}
+
+	.env-grid .env-row.span {
+		grid-column: 1 / -1;
+	}
+
+	.env-cell {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.35rem 0.55rem;
+	}
+
+	.env-id {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.35rem 0.5rem;
+		min-width: 0;
+		flex: 1 1 8rem;
 	}
 
 	.env-head {
@@ -2057,19 +2329,20 @@
 
 	.env-key {
 		overflow-wrap: anywhere;
-		font-size: 0.9rem;
+		font-size: 0.86rem;
 	}
 
 	.env-acts,
 	.env-form-acts {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.35rem;
+		gap: 0.3rem;
 	}
 
 	.env-hidden {
 		color: var(--muted);
 		letter-spacing: 0.08em;
+		font-size: 0.78rem;
 	}
 
 	.env-form {
@@ -2079,6 +2352,22 @@
 
 	.add-env {
 		padding-top: 0.35rem;
+	}
+
+	.add-env.compact {
+		gap: 0.45rem;
+	}
+
+	.add-env .hint {
+		font-weight: 500;
+		font-size: 0.8rem;
+		color: var(--muted);
+	}
+
+	.env-add-row {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+		gap: 0.5rem;
 	}
 
 	.env-add-title {

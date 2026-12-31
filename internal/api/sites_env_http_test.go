@@ -259,6 +259,7 @@ func TestEnvDeployTokenRejected(t *testing.T) {
 		{"GET", "/api/sites/example.com/env", nil},
 		{"GET", "/api/sites/example.com/env/TOKEN_TEST", nil},
 		{"PUT", "/api/sites/example.com/env/TOKEN_TEST", map[string]any{"value": "nope"}},
+		{"PUT", "/api/sites/example.com/env", map[string]any{"content": "TOKEN_TEST=nope"}},
 		{"DELETE", "/api/sites/example.com/env/TOKEN_TEST", nil},
 	} {
 		status, _, raw := envReq(t, ts, tc.method, tc.path, authz, tc.body)
@@ -290,5 +291,166 @@ func TestSecretsPostReplacesExistingKey(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "GO_API_URL=two") || strings.Contains(string(data), "GO_API_URL=one") {
 		t.Fatalf("secret file: %s", data)
+	}
+}
+
+func TestEnvBulkPasteMergesAndHidesValues(t *testing.T) {
+	ts, _, sess, cfgPath := setupEnvSite(t)
+	defer ts.Close()
+	secretFile := filepath.Join(filepath.Dir(cfgPath), "secrets", "example.com.env")
+
+	if status, _, _ := envReq(t, ts, "PUT", "/api/sites/example.com/env/KEEP_ME", sess, map[string]any{"value": "keep-secret"}); status != 200 {
+		t.Fatalf("seed keep: %d", status)
+	}
+	if status, _, _ := envReq(t, ts, "PUT", "/api/sites/example.com/env/UPDATE_ME", sess, map[string]any{"value": "old-secret"}); status != 200 {
+		t.Fatalf("seed update: %d", status)
+	}
+
+	paste := "# batch\nexport UPDATE_ME=\"new-secret\"\nNEW_KEY='added-secret'\n"
+	status, out, raw := envReq(t, ts, "PUT", "/api/sites/example.com/env", sess, map[string]any{"content": paste})
+	if status != 200 || out["ok"] != true {
+		t.Fatalf("paste: %d %+v", status, out)
+	}
+	if strings.Contains(raw, "new-secret") || strings.Contains(raw, "added-secret") || strings.Contains(raw, "keep-secret") {
+		t.Fatalf("paste response leaked a value: %s", raw)
+	}
+	keys, _ := out["keys"].([]any)
+	if len(keys) != 2 {
+		t.Fatalf("keys: %+v", out)
+	}
+
+	status, out, raw = envReq(t, ts, "GET", "/api/sites/example.com/env", sess, nil)
+	if status != 200 {
+		t.Fatalf("list: %d", status)
+	}
+	if strings.Contains(raw, "keep-secret") || strings.Contains(raw, "new-secret") || strings.Contains(raw, "added-secret") {
+		t.Fatalf("list leaked a value: %s", raw)
+	}
+	listed, _ := out["keys"].([]any)
+	if len(listed) != 3 {
+		t.Fatalf("list keys: %+v", out)
+	}
+
+	data, err := os.ReadFile(secretFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	for _, line := range []string{"KEEP_ME=keep-secret\n", "UPDATE_ME=new-secret\n", "NEW_KEY=added-secret\n"} {
+		if !strings.Contains(got, line) {
+			t.Fatalf("secret file missing %q: %s", line, got)
+		}
+	}
+	if strings.Contains(got, `UPDATE_ME="new-secret"`) || strings.Contains(got, "UPDATE_ME=old-secret") {
+		t.Fatalf("secret file quoting or stale value: %s", got)
+	}
+
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, _, ok := cfg.FindSite("example.com")
+	if !ok || site.EnvFile == "" {
+		t.Fatalf("env_file missing: %+v", site)
+	}
+
+	stepUp(t, ts, sess)
+	status, out, _ = envReq(t, ts, "GET", "/api/sites/example.com/env/KEEP_ME", sess, nil)
+	if status != 200 || out["value"] != "keep-secret" {
+		t.Fatalf("keep: %d %+v", status, out)
+	}
+	status, out, _ = envReq(t, ts, "GET", "/api/sites/example.com/env/UPDATE_ME", sess, nil)
+	if status != 200 || out["value"] != "new-secret" {
+		t.Fatalf("update: %d %+v", status, out)
+	}
+}
+
+func TestEnvBulkPasteRejectsWholePaste(t *testing.T) {
+	ts, _, sess, cfgPath := setupEnvSite(t)
+	defer ts.Close()
+	secretFile := filepath.Join(filepath.Dir(cfgPath), "secrets", "example.com.env")
+
+	if status, _, _ := envReq(t, ts, "PUT", "/api/sites/example.com/env/KEEP_ME", sess, map[string]any{"value": "keep-secret"}); status != 200 {
+		t.Fatalf("seed: %d", status)
+	}
+	before, err := os.ReadFile(secretFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status, out, raw := envReq(t, ts, "PUT", "/api/sites/example.com/env", sess, map[string]any{
+		"content": "GOOD=ok\nPORT=8080\n",
+	})
+	if status != 400 {
+		t.Fatalf("injected: %d %+v", status, out)
+	}
+	if strings.Contains(raw, "8080") || strings.Contains(fmtErr(out), "8080") {
+		t.Fatalf("error leaked a value: %s", raw)
+	}
+	after, err := os.ReadFile(secretFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("file changed after rejected paste: %s", after)
+	}
+
+	status, _, raw = envReq(t, ts, "PUT", "/api/sites/example.com/env", sess, map[string]any{
+		"content": "GOOD=ok\nBAD KEY=nope\n",
+	})
+	if status != 400 {
+		t.Fatalf("invalid key: %d %s", status, raw)
+	}
+	after, err = os.ReadFile(secretFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("file changed after invalid paste: %s", after)
+	}
+}
+
+func fmtErr(out map[string]any) string {
+	if out == nil {
+		return ""
+	}
+	s, _ := out["error"].(string)
+	return s
+}
+
+func TestEnvBulkPasteAuditedWithoutValues(t *testing.T) {
+	ts, acct, sess, _ := setupEnvSite(t)
+	defer ts.Close()
+	const secret = "paste-secret-value-99"
+	status, _, raw := envReq(t, ts, "PUT", "/api/sites/example.com/env", sess, map[string]any{
+		"content": "ALPHA=" + secret + "\nBETA=other-secret\n",
+	})
+	if status != 200 {
+		t.Fatalf("paste: %d %s", status, raw)
+	}
+
+	rows, err := acct.DB.Query(`SELECT operation, args_json, result FROM audit_events WHERE operation = 'SecretSet' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var op, args, result string
+		if err := rows.Scan(&op, &args, &result); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(args, secret) || strings.Contains(result, secret) || strings.Contains(args, "other-secret") {
+			t.Fatalf("audit leaked a value: %s %s", args, result)
+		}
+		if strings.Contains(args, `"key":"ALPHA"`) {
+			keys = append(keys, "ALPHA")
+		}
+		if strings.Contains(args, `"key":"BETA"`) {
+			keys = append(keys, "BETA")
+		}
+	}
+	if len(keys) != 2 {
+		t.Fatalf("audit keys: %v", keys)
 	}
 }
